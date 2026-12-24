@@ -1,0 +1,220 @@
+openapi: 3.0.3
+info:
+  title: Code checks API
+  version: 1.0.0
+  license:
+    name: Prosperity Public License 3.0.0
+    url: https://github.com/StrGm-AI-Ltd/code-checks/blob/main/LICENSE.md
+  description: >-
+    Scores a finished workspace against a task's checks. ACE uses it to score a run, and a coding factory can use it as
+    its validator.
+
+
+    **An example.** An agent finishes a Java task. ACE asks for a score of its final workspace, with three checks: "it
+    builds" (10 points), "the unit tests pass" (30) and "the held-out tests pass" (60). The held-out tests are files
+    that the agent never saw. The build and the unit tests pass, and two held-out tests fail. So the score is 40 out of
+    100, with each check's outcome and the end of its output.
+
+
+    **Clients and keys.** Each client, such as ACE's core or a coding factory, has a key of its own. A score records
+    the client that asked for it, and a client sees only its own scores: another client's score answers 404. The
+    service refuses to start without its clients' keys, and keeps only a SHA-256 hash of each key. It listens on the
+    local machine only, so no sandbox reaches it. So an agent never reaches the checks, or the files that they hold
+    back.
+
+
+    **Isolation.** Each check runs in a new sandbox, through the sandbox API, with the service's own key. So one
+    check's code can't change what the next check sees. A check's sandbox starts from the check's image, pinned by its
+    digest: the SHA-256 hash that names the image's exact content. Its network is closed, unless the score's allowlist
+    names hosts that it may reach.
+
+
+    **Evolution.** The service refuses a request field that it doesn't know, with a 400 that names the field. So a
+    client that sends a newer kind of check gets either that kind or an error. A response's enum may gain values in a
+    minor version, and a client treats a value that it doesn't know as unknown.
+
+
+    A response may gain properties in a minor version, and a client ignores a property that it doesn't know. So a
+    client's JSON mapper accepts unknown properties.
+
+
+    Every error has RFC 9457's problem details. The service serves the page that explains each problem at
+    `/docs/problems.md`.
+servers:
+  - url: http://localhost:8092
+    description: The checks service, for its clients. It listens on the local machine only
+security:
+  - clientKey: []
+tags:
+  - name: Scores
+    description: Scoring a finished workspace against a task's checks
+  - name: Scoring methods
+    description: The rules that turn check outcomes into a score
+paths: {}
+components:
+  securitySchemes:
+    clientKey:
+      type: http
+      scheme: bearer
+      description: A client's own key. It works for that client's scores only
+  headers:
+    RetryAfter:
+      description: How many seconds to wait before trying again
+      schema:
+        type: integer
+        minimum: 1
+    WwwAuthenticate:
+      description: The scheme that the request must use
+      schema:
+        type: string
+      example: Bearer
+  schemas:
+    ProblemCode:
+      type: string
+      description: What went wrong, for a program to act on. It may gain values in a minor version
+      enum:
+        - INVALID_REQUEST
+        - UNAUTHORIZED
+        - NOT_FOUND
+        - METHOD_NOT_ALLOWED
+        - NOT_ACCEPTABLE
+        - UNSUPPORTED_MEDIA_TYPE
+        - PAYLOAD_TOO_LARGE
+        - RATE_LIMITED
+        - INTERNAL_ERROR
+    Problem:
+      type: object
+      description: >-
+        RFC 9457's problem details, with two fields of this API's own. Each code has its own type and title, and the
+        title never changes from one occurrence to the next
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+          format: uri
+          description: A tag URI that names the problem. The page at /docs/problems.md explains it
+          example: tag:strgm-ai.com,2026:code-checks:problem:invalid-request
+        title:
+          type: string
+          example: The request isn't valid
+        status:
+          type: integer
+          example: 400
+        detail:
+          type: string
+          nullable: true
+          description: What went wrong this time. It never holds a check's output or a file's content
+          example: The service doesn't know this field
+        code:
+          $ref: '#/components/schemas/ProblemCode'
+        field:
+          type: string
+          description: The field, parameter or header that the request got wrong, when one is to blame
+          nullable: true
+          example: checks[0].timeout
+  responses:
+    BadRequest:
+      description: >-
+        The request isn't valid. INVALID_REQUEST: a field breaks the document's rules, or is unknown. The same code
+        covers a body that can't be read, a parameter of the wrong type, and a missing parameter or header.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            unknownField:
+              $ref: '#/components/examples/UnknownFieldProblem'
+    Unauthorized:
+      description: The request has no key, or a key that doesn't work
+      headers:
+        WWW-Authenticate:
+          $ref: '#/components/headers/WwwAuthenticate'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: tag:strgm-ai.com,2026:code-checks:problem:unauthorized
+            title: The request needs a key that works
+            status: 401
+            detail: null
+            code: UNAUTHORIZED
+            field: Authorization
+    NotAcceptable:
+      description: The request's Accept header allows none of the operation's media types
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: tag:strgm-ai.com,2026:code-checks:problem:not-acceptable
+            title: The response can't take any media type that the request accepts
+            status: 406
+            detail: null
+            code: NOT_ACCEPTABLE
+            field: Accept
+    UnsupportedMediaType:
+      description: The body's media type isn't the one that the operation takes
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: tag:strgm-ai.com,2026:code-checks:problem:unsupported-media-type
+            title: The body's media type isn't supported here
+            status: 415
+            detail: The workspace takes application/gzip
+            code: UNSUPPORTED_MEDIA_TYPE
+            field: Content-Type
+    PayloadTooLarge:
+      description: The body is larger than the service's configured limit for the operation. The detail names the limit
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: tag:strgm-ai.com,2026:code-checks:problem:payload-too-large
+            title: The body is too large
+            status: 413
+            detail: This service takes archives of at most 2 GiB
+            code: PAYLOAD_TOO_LARGE
+            field: null
+    TooManyRequests:
+      description: The calling key sends requests too fast (RATE_LIMITED)
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: tag:strgm-ai.com,2026:code-checks:problem:rate-limited
+            title: The key sends requests too fast
+            status: 429
+            detail: null
+            code: RATE_LIMITED
+            field: null
+    InternalError:
+      description: An unexpected failure. The service logs its cause, and the response leaks none of its details
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: tag:strgm-ai.com,2026:code-checks:problem:internal-error
+            title: Internal server error
+            status: 500
+            detail: null
+            code: INTERNAL_ERROR
+            field: null
+  examples:
+    UnknownFieldProblem:
+      summary: A request with a field that the service doesn't know
+      value:
+        type: tag:strgm-ai.com,2026:code-checks:problem:invalid-request
+        title: The request isn't valid
+        status: 400
+        detail: The service doesn't know this field
+        code: INVALID_REQUEST
+        field: checks[0].timeout
