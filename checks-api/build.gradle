@@ -1,4 +1,5 @@
 import org.openapitools.generator.gradle.plugin.tasks.GenerateTask
+import org.yaml.snakeyaml.Yaml
 
 plugins {
     id 'java-library'
@@ -42,7 +43,8 @@ def common = [
         useJspecify                       : 'true',
         sourceFolder                      : 'src/main/java',
         // a response's enum may gain values in a minor version, so a reader takes an unknown one as
-        // UNKNOWN_DEFAULT_OPEN_API, and the server refuses that value in a request
+        // UNKNOWN_DEFAULT_OPEN_API. The generated code reads an unknown value in a request the same way, so the
+        // service itself must refuse it with a 400, as the document's evolution rule says
         enumUnknownDefaultCase            : 'true',
         // inclusion and nulls follow the application's ObjectMapper, as before OpenAPI Generator 7.24; setting
         // them silences the generator's warnings
@@ -86,15 +88,33 @@ def generated = []
 
 // OpenAPI Generator rewrites `*/` as `*_/` and `/*` as `/_*` in a pattern, so that the pattern can't end a Java
 // comment. That changes what the pattern matches: a path check once let `a/../../etc/passwd` through. So a pattern
-// writes a slash as `[/]`, and this check refuses one that doesn't.
+// writes a slash as `[/]`, and this check refuses one that doesn't. It reads every pattern through a YAML parser,
+// whatever its quoting, and proves itself on samples of each form, which stay in the build.
+def unsafePatternsIn
+unsafePatternsIn = { node ->
+    if (node instanceof Map) {
+        node.collectMany { key, value ->
+            def unsafeHere = key == 'pattern' && value instanceof String &&
+                    (value.contains('*/') || value.contains('/*'))
+            (unsafeHere ? [value] : []) + unsafePatternsIn(value)
+        }
+    } else if (node instanceof List) {
+        node.collectMany { unsafePatternsIn(it) }
+    } else {
+        []
+    }
+}
+def patternSamples = file("$projectDir/src/test/resources/unsafe-pattern-samples.yaml")
 def checkPatterns = tasks.register('checkPatterns') {
-    inputs.file(spec)
+    inputs.files(spec, patternSamples)
     doLast {
-        def unsafe = (spec.text =~ /(?ms)^\s*pattern:\s*(['"])(.*?)\1/).collect { it[2] }
-                .findAll { it.contains('*/') || it.contains('/*') }
+        def missed = new Yaml().load(patternSamples.text).findAll { sampleName, sample -> !unsafePatternsIn(sample) }
+        if (missed) {
+            throw new GradleException("checkPatterns misses these samples of an unsafe pattern: ${missed.keySet()}")
+        }
+        def unsafe = unsafePatternsIn(new Yaml().load(spec.text))
         if (unsafe) {
-            throw new GradleException(
-                    "These patterns hold */ or /*, which the generator rewrites: $unsafe")
+            throw new GradleException("These patterns hold */ or /*, which the generator rewrites: $unsafe")
         }
     }
 }

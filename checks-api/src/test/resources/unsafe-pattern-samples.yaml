@@ -1,0 +1,24 @@
+# Samples for checkPatterns in checks-api/build.gradle. Each holds one pattern with /* or */ in a different YAML
+# form. The build fails unless the check refuses every one, so the check is proven on each form a pattern can take.
+double_quoted:
+  pattern: "^a/*b$"
+single_quoted:
+  pattern: '^a/*b$'
+single_quoted_with_a_quote:
+  pattern: '^it''s/*here$'
+plain:
+  pattern: ^a/*b$
+folded:
+  pattern: >-
+    ^a/*b$
+literal:
+  pattern: |-
+    ^a*/b$
+continued_across_lines:
+  pattern: "^[a-z]+/\
+    *b$"
+nested_in_a_property:
+  properties:
+    path:
+      type: string
+      pattern: ^a/*b$

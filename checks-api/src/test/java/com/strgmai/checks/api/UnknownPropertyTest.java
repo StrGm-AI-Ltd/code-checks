@@ -1,6 +1,7 @@
 package com.strgmai.checks.api;
 
 import static com.strgmai.checks.api.model.ProblemCode.INVALID_REQUEST;
+import static com.strgmai.checks.api.model.ProblemCode.UNKNOWN_DEFAULT_OPEN_API;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -14,7 +15,8 @@ import org.springframework.http.HttpInputMessage;
 import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 
 /**
- * A client reads a response that has gained a property in a minor version: the document's evolution rule.
+ * A client reads a response that has gained a property, or an enum value, in a minor version: the document's evolution
+ * rule.
  */
 class UnknownPropertyTest {
 
@@ -28,6 +30,15 @@ class UnknownPropertyTest {
             }
             """;
 
+    private static final String PROBLEM_JSON_WITH_A_CODE_FROM_A_LATER_VERSION = """
+            {
+              "type": "tag:strgm-ai.com,2026:code-checks:problem:score-not-found",
+              "title": "No score has this id",
+              "status": 404,
+              "code": "SCORE_NOT_FOUND"
+            }
+            """;
+
     @Test
     void springsConverterReadsAProblemWithAPropertyThatItDoesntKnow() throws IOException {
         final var converter = new JacksonJsonHttpMessageConverter();
@@ -36,6 +47,16 @@ class UnknownPropertyTest {
         final var problem = (Problem) converter.read(Problem.class, inputMessage);
 
         assertThat(problem.getCode()).isEqualTo(INVALID_REQUEST);
+    }
+
+    @Test
+    void springsConverterReadsACodeThatItDoesntKnowAsUnknown() throws IOException {
+        final var converter = new JacksonJsonHttpMessageConverter();
+        final var inputMessage = jsonMessage(PROBLEM_JSON_WITH_A_CODE_FROM_A_LATER_VERSION);
+
+        final var problem = (Problem) converter.read(Problem.class, inputMessage);
+
+        assertThat(problem.getCode()).isEqualTo(UNKNOWN_DEFAULT_OPEN_API);
     }
 
     private static HttpInputMessage jsonMessage(final String body) {

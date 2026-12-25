@@ -19,6 +19,22 @@ plugins {
     id 'org.openapi.generator' version '7.27.0' apply false
 }
 
+// The constraints in the buildscript block suit these plugin versions. When one changes, the build fails, so the
+// upgrade decides whether each constraint is still needed (the code conventions' §15.8).
+def constraintsCheckedFor = [
+        'org.openapitools:openapi-generator-gradle-plugin'  : '7.27.0',
+        'org.springframework.boot:spring-boot-gradle-plugin': '4.1.3',
+]
+buildscript.configurations.classpath.resolvedConfiguration.resolvedArtifacts.each { artifact ->
+    def module = artifact.moduleVersion.id
+    def checkedVersion = constraintsCheckedFor["${module.group}:${module.name}"]
+    if (checkedVersion != null && module.version != checkedVersion) {
+        throw new GradleException("${module.group}:${module.name} changed from $checkedVersion to ${module.version}. " +
+                'Remove each buildscript constraint that the new version no longer needs, then update this check ' +
+                '(dealer-deck#186)')
+    }
+}
+
 allprojects {
     // published artifacts take the group com.strgm-ai; Java packages stay com.strgmai
     group = 'com.strgm-ai'
