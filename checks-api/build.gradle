@@ -1,0 +1,142 @@
+import org.openapitools.generator.gradle.plugin.tasks.GenerateTask
+import org.yaml.snakeyaml.Yaml
+
+plugins {
+    id 'java-library'
+    id 'io.spring.dependency-management'
+    id 'org.openapi.generator'
+}
+
+// The OpenAPI document in src/main/resources/static/openapi is the API's single source of truth (the code conventions'
+// §15.2). It ships inside this jar, so the service can serve it to Swagger UI at /openapi/checks.yaml. The build
+// validates it, and generates the Spring server and client interfaces from it. The jar's version is the contract's.
+def spec = file("$projectDir/src/main/resources/static/openapi/checks.yaml")
+version = (spec.text =~ /(?m)^  version: (\S+)$/)[0][1]
+
+dependencies {
+    api 'org.springframework:spring-web'
+    api 'org.springframework:spring-context'
+    api 'com.fasterxml.jackson.core:jackson-annotations'
+    api 'jakarta.annotation:jakarta.annotation-api'
+    api 'jakarta.validation:jakarta.validation-api'
+    api 'org.jspecify:jspecify'
+    compileOnly 'jakarta.servlet:jakarta.servlet-api'
+
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testImplementation 'org.assertj:assertj-core'
+    testImplementation 'org.hibernate.validator:hibernate-validator'
+    testImplementation 'tools.jackson.core:jackson-databind'
+    testRuntimeOnly 'org.apache.tomcat.embed:tomcat-embed-el'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+def common = [
+        useSpringBoot4                    : 'true',
+        openApiNullable                   : 'false',
+        documentationProvider             : 'none',
+        annotationLibrary                 : 'none',
+        useBeanValidation                 : 'false',
+        performBeanValidation             : 'false',
+        useTags                           : 'true',
+        dateLibrary                       : 'java8',
+        hideGenerationTimestamp           : 'true',
+        useJspecify                       : 'true',
+        sourceFolder                      : 'src/main/java',
+        // a response's enum may gain values in a minor version, so a reader takes an unknown one as
+        // UNKNOWN_DEFAULT_OPEN_API. The generated code reads an unknown value in a request the same way, so the
+        // service itself must refuse it with a 400, as the document's evolution rule says
+        enumUnknownDefaultCase            : 'true',
+        // inclusion and nulls follow the application's ObjectMapper, as before OpenAPI Generator 7.24; setting
+        // them silences the generator's warnings
+        generateJsonIncludeAnnotations    : 'false',
+        generateJsonSetterNullsAnnotations: 'false',
+]
+def generated = []
+
+['server', 'client'].each { kind ->
+    def taskName = "generateChecks${kind.capitalize()}"
+    def out = layout.buildDirectory.dir("generated/$taskName").get().asFile
+    generated << "$out/src/main/java"
+    tasks.register(taskName, GenerateTask) {
+        group = 'openapi'
+        generatorName.set('spring')
+        inputSpec.set(spec)
+        outputDir.set(out)
+        apiPackage.set("com.strgmai.checks.api.${kind}")
+        modelPackage.set('com.strgmai.checks.api.model')
+        invokerPackage.set('com.strgmai.checks.api')
+        validateSpec.set(true)
+        // a UTC timestamp is an Instant (the code conventions' §15.13)
+        typeMappings.set([DateTime: 'Instant'])
+        importMappings.set([Instant: 'java.time.Instant'])
+        // a renamed or removed schema must not leave its old class behind in the jar
+        cleanupOutput.set(true)
+        if (kind == 'server') {
+            // the server validates what the document requires (required fields, minimum, maximum, patterns)
+            configOptions.set(common + [
+                    interfaceOnly       : 'true',
+                    skipDefaultInterface: 'true',
+                    useBeanValidation   : 'true',
+                    configPackage       : 'com.strgmai.checks.api.config',
+            ])
+        } else {
+            configOptions.set(common + [library: 'spring-http-interface'])
+            globalProperties.set([apis: ''])
+        }
+    }
+}
+
+// OpenAPI Generator rewrites `*/` as `*_/` and `/*` as `/_*` in a pattern, so that the pattern can't end a Java
+// comment. That changes what the pattern matches: a path check once let `a/../../etc/passwd` through. So a pattern
+// writes a slash as `[/]`, and this check refuses one that doesn't. It reads every pattern through a YAML parser,
+// whatever its quoting, and proves itself on samples of each form, which stay in the build.
+def unsafePatternsIn
+unsafePatternsIn = { node ->
+    if (node instanceof Map) {
+        node.collectMany { key, value ->
+            def isUnsafePattern = key == 'pattern' && value instanceof String &&
+                    (value.contains('*/') || value.contains('/*'))
+            (isUnsafePattern ? [value] : []) + unsafePatternsIn(value)
+        }
+    } else if (node instanceof List) {
+        node.collectMany { unsafePatternsIn(it) }
+    } else {
+        []
+    }
+}
+def patternSamples = file("$projectDir/build-check-samples/unsafe-patterns.yaml")
+def checkPatterns = tasks.register('checkPatterns') {
+    inputs.files(spec, patternSamples)
+    doLast {
+        def samples = new Yaml().load(patternSamples.text)
+        if (!(samples instanceof Map) || samples.isEmpty()) {
+            throw new GradleException("$patternSamples holds no samples, so checkPatterns would prove nothing")
+        }
+        def missedSamples = samples.findAll { sampleName, sample -> !unsafePatternsIn(sample) }
+        if (missedSamples) {
+            throw new GradleException(
+                    "checkPatterns misses these samples of an unsafe pattern: ${missedSamples.keySet()}")
+        }
+        def unsafePatterns = unsafePatternsIn(new Yaml().load(spec.text))
+        if (unsafePatterns) {
+            throw new GradleException("These patterns hold */ or /*, which the generator rewrites: $unsafePatterns")
+        }
+    }
+}
+
+sourceSets.main.java.srcDirs += generated
+tasks.named('compileJava') {
+    dependsOn checkPatterns
+    dependsOn tasks.matching { it.name.startsWith('generate') && it.group == 'openapi' }
+}
+
+// The page that explains each problem ships beside the document, so the service serves it at /docs/problems.md
+tasks.named('processResources') {
+    from(rootProject.file('docs/problems.md')) {
+        into 'static/docs'
+    }
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+}

@@ -1,0 +1,80 @@
+import org.springframework.boot.gradle.plugin.SpringBootPlugin
+
+// The build's own tools (the plugins below) pull in libraries with known vulnerabilities. They only run at build time,
+// on this repository's own files, but the fixed versions cost nothing (dealer-deck#186).
+buildscript {
+    dependencies {
+        // checkPatterns in checks-api reads the OpenAPI document with SnakeYAML
+        classpath 'org.yaml:snakeyaml:2.6'
+        classpath(platform('com.fasterxml.jackson:jackson-bom:2.22.3'))
+        constraints {
+            classpath('com.google.guava:guava:33.7.2-jre')
+            classpath('org.jsoup:jsoup:1.23.2')
+            classpath('com.github.jknack:handlebars:4.5.2')
+        }
+    }
+}
+
+plugins {
+    id 'org.springframework.boot' version '4.1.3' apply false
+    id 'io.spring.dependency-management' version '1.1.7' apply false
+    id 'org.openapi.generator' version '7.27.0' apply false
+}
+
+// The constraints in the buildscript block suit these plugin versions. When one changes, the build fails, so the
+// upgrade decides whether each constraint is still needed (the code conventions' §15.8).
+def constraintsCheckedFor = [
+        'org.openapitools:openapi-generator-gradle-plugin'  : '7.27.0',
+        'org.springframework.boot:spring-boot-gradle-plugin': '4.1.3',
+]
+def foundPlugins = [] as Set
+buildscript.configurations.classpath.resolvedConfiguration.resolvedArtifacts.each { artifact ->
+    def moduleVersion = artifact.moduleVersion.id
+    def pluginName = "${moduleVersion.group}:${moduleVersion.name}"
+    def checkedVersion = constraintsCheckedFor[pluginName]
+    if (checkedVersion != null) {
+        foundPlugins << pluginName
+        if (moduleVersion.version != checkedVersion) {
+            throw new GradleException("$pluginName changed from $checkedVersion to ${moduleVersion.version}. " +
+                    'Remove each buildscript constraint that the new version no longer needs, then update this check ' +
+                    '(dealer-deck#186)')
+        }
+    }
+}
+// A plugin that this check can't find would make it compare nothing, so it fails closed
+def missingPlugins = constraintsCheckedFor.keySet() - foundPlugins
+if (missingPlugins) {
+    throw new GradleException("The check on the buildscript constraints can't find $missingPlugins on the root " +
+            "project's classpath. Update constraintsCheckedFor where a plugin moved or was renamed")
+}
+
+allprojects {
+    // published artifacts take the group com.strgm-ai; Java packages stay com.strgmai
+    group = 'com.strgm-ai'
+}
+
+subprojects {
+    repositories {
+        mavenCentral()
+    }
+
+    // Every module that manages its dependencies takes Spring Boot's versions from the BOM of the plugin version above
+    plugins.withId('io.spring.dependency-management') {
+        dependencyManagement {
+            imports {
+                mavenBom SpringBootPlugin.BOM_COORDINATES
+            }
+        }
+    }
+
+    plugins.withType(JavaPlugin).configureEach {
+        java {
+            toolchain {
+                languageVersion = JavaLanguageVersion.of(21)
+            }
+        }
+        tasks.withType(JavaCompile).configureEach {
+            options.compilerArgs += ['-parameters']
+        }
+    }
+}

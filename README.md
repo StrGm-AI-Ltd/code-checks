@@ -1,8 +1,40 @@
 # Code checks
 
-Checks and scoring for a finished workspace, usable by ACE and by a coding factory as its validator.
+Checks and scoring for an agent's final workspace, usable by ACE and by a coding factory as its validator.
 
 It's designed as part of ACE v2: see [ACE v2 Domain Model][design].
+
+## The API
+
+The checks' contract is an OpenAPI document, [`checks.yaml`][contract], at version 1.0.0, which isn't released yet. A
+client asks for a score of a final workspace against a task's checks, with one scoring method. Each check runs in a
+new sandbox, through the sandbox API. Each client has a client key of its own, and sees only its own scores.
+[`docs/problems.md`](docs/problems.md) explains each error.
+
+The document now holds the rules that every operation follows: keys, isolation, versions, evolution and errors. Its
+operations come in the next pull requests, as [the plan][plan] splits them.
+
+A client key is `cck_` and 43 base64url characters. The checks component's configuration holds only each key's SHA-256
+hash. To make a key and its hash:
+
+```sh
+key="cck_$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
+printf '%s' "$key" | shasum -a 256 | cut -d ' ' -f 1
+```
+
+Give the key to the client, and put the hash, 64 lowercase hex digits, in the checks component's configuration. A
+client holds at most two keys, so that it can rotate them. The configuration's own key comes with the checks component
+itself.
+
+`./gradlew build` validates the document, and generates and compiles the Spring server and client interfaces from it.
+
+A response may gain properties in a minor version. So a client's JSON mapper must accept properties that it doesn't
+know. Jackson 3's mappers, Spring's included, accept them by default. Jackson 2's `ObjectMapper` refuses them, so a
+Jackson 2 client turns its `FAIL_ON_UNKNOWN_PROPERTIES` off. `ResponseEvolutionTest` reads a problem with an unknown
+property, and one with an unknown code, through Spring's converter.
+
+The `checks-api` jar holds the document, the problems page and the generated code, at the contract's version. The
+build needs Java 21.
 
 ## License
 
@@ -13,6 +45,9 @@ The checks component is source-available under [the Prosperity Public License 3.
 - **A thirty-day trial for commercial use:** one trial per company, for all its personnel.
 - **After the trial, commercial use needs a commercial license:** see [strgm-ai.com](https://strgm-ai.com).
 
-Third-party files keep their own licenses, and each dependency is under its own license.
+Third-party files keep their own licenses. Gradle's wrapper (`gradlew`, `gradlew.bat` and `gradle/wrapper/`) is
+under the Apache License 2.0, and each dependency is under its own license.
 
 [design]: https://github.com/StrGm-AI-Ltd/agentic-coding-evaluation/wiki/ACE-v2-Domain-Model
+[contract]: checks-api/src/main/resources/static/openapi/checks.yaml
+[plan]: https://github.com/StrGm-AI-Ltd/agentic-coding-evaluation/issues/753#issuecomment-8031373743
