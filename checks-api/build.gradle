@@ -51,6 +51,11 @@ def common = [
         generateJsonIncludeAnnotations    : 'false',
         generateJsonSetterNullsAnnotations: 'false',
 ]
+// A nullable reason is the same enum in the code
+def nullableEnums = [
+        NullableScoreFailureReason: 'com.strgmai.checks.api.model.ScoreFailureReason',
+        NullableNotAttemptedReason: 'com.strgmai.checks.api.model.NotAttemptedReason',
+]
 def generated = []
 
 ['server', 'client'].each { kind ->
@@ -66,6 +71,7 @@ def generated = []
         modelPackage.set('com.strgmai.checks.api.model')
         invokerPackage.set('com.strgmai.checks.api')
         validateSpec.set(true)
+        schemaMappings.set(nullableEnums)
         // a UTC timestamp is an Instant (the code conventions' §15.13)
         typeMappings.set([DateTime: 'Instant'])
         importMappings.set([Instant: 'java.time.Instant'])

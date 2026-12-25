@@ -30,10 +30,18 @@ info:
     before anything changes.
 
 
-    **Isolation.** Each check runs in a new sandbox, through the sandbox API, with the checks component's own
+    **Isolation.** Each check runs in a new sandbox, through the sandbox API 1.2, with the checks component's own
     service key for that API. A check's sandbox starts from the check's image, pinned by its digest: the SHA-256
-    hash that names the image's exact content. Its network is closed, unless the score's allowlist (the hosts that a
-    check may reach) names some. The allowlist never names the host machine.
+    hash that names the image's exact content. The final workspace is at `/workspace`. The check files are at
+    `/read-only`, placed before any command, where no process in the sandbox can change them. Its network is closed,
+    unless the score's allowlist (the hosts that a check may reach) names some. The allowlist names hosts only. It
+    never names the host machine, a loopback address (the machine's own), or a link-local or private address. Nor
+    does it name a host outside the operator's configured ceiling.   **Running checks.** A score runs at most a
+    configured number of checks at once. A client runs at most a configured number of scores at once. A score that
+    has its archives but no room yet stays PENDING. A sandbox that the sandbox API refuses with 503 is asked for
+    again after its `Retry-After`, until the check's time limit. After a restart, the checks component finds a
+    RUNNING score's old sandboxes through the sandbox API's list, and removes them. Then it runs the score's
+    unfinished checks again. An outcome already recorded stays.
 
 
     **What isolation stops, and what it doesn't.** No agent holds a client key. So during its run, an agent never
@@ -77,7 +85,285 @@ tags:
     description: Scoring a final workspace against a task's checks
   - name: Scoring methods
     description: The rules that turn check outcomes into a score
-paths: {}
+paths:
+  /scores:
+    post:
+      tags: [Scores]
+      operationId: createScore
+      summary: Ask for a score
+      description: >-
+        Asks for a score of a final workspace against a task's checks, with one scoring method. The score is PENDING
+        until each archive that the request declares has arrived. The final workspace is always one; the check files and
+        the golden results are others, when the request declares them. A PENDING score that misses an archive for 10
+        minutes fails, with INPUTS_NOT_RECEIVED. A request repeated with the same idempotency key returns the score that
+        the first one created. The 409 means IDEMPOTENCY_KEY_IN_USE. The 422 means IDEMPOTENCY_KEY_REUSED,
+        SCORING_METHOD_UNKNOWN or HOST_NOT_ALLOWED.
+      parameters:
+        - $ref: '#/components/parameters/ChecksVersion'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScoreRequest'
+            examples:
+              javaTask:
+                $ref: '#/components/examples/JavaTaskScoreRequest'
+      responses:
+        '201':
+          description: The score is PENDING, until its archives arrive
+          headers:
+            Location:
+              $ref: '#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Score'
+              examples:
+                pending:
+                  $ref: '#/components/examples/PendingScore'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    get:
+      tags: [Scores]
+      operationId: listScores
+      summary: The calling client's scores for one correlation id
+      description: >-
+        Lists the calling client's scores for one correlation id, newest first, so a client finds its scores again
+        after a restart. No score for the id is a 200 with an empty list. Scores of other clients never appear.
+      parameters:
+        - $ref: '#/components/parameters/ChecksVersion'
+        - $ref: '#/components/parameters/CorrelationIdQuery'
+      responses:
+        '200':
+          description: The scores, as summaries
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScoreList'
+              examples:
+                one:
+                  $ref: '#/components/examples/ScoreListWithOne'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /scores/{score_id}:
+    parameters:
+      - $ref: '#/components/parameters/ScoreId'
+    get:
+      tags: [Scores]
+      operationId: getScore
+      summary: A score, with each check's outcome
+      description: >-
+        With max_wait_seconds, the answer comes when the score ends, or when the wait is over. A client's read timeout
+        must be longer than its wait. Another client's score answers 404. The service keeps a score for its configured
+        retention after the score ends.
+      parameters:
+        - $ref: '#/components/parameters/ChecksVersion'
+        - $ref: '#/components/parameters/MaxWaitSeconds'
+      responses:
+        '200':
+          description: The score
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Score'
+              examples:
+                computed:
+                  $ref: '#/components/examples/ComputedScore'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/ScoreNotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /scores/{score_id}/workspace:
+    parameters:
+      - $ref: '#/components/parameters/ScoreId'
+    put:
+      tags: [Scores]
+      operationId: uploadWorkspace
+      summary: Upload the final workspace
+      description: >-
+        The body is a gzip-compressed tar archive, which must match the digest that the score's request declared for the
+        final workspace. The checks component checks every entry against the sandbox API's rules for an archive before
+        it keeps any. A repeat with the same archive succeeds, and changes nothing. Another client's score answers 404,
+        before anything changes. The 400 means INVALID_REQUEST, DIGEST_MISMATCH or ARCHIVE_REFUSED. The 409 means
+        SCORE_NOT_PENDING. The 422 means ARCHIVE_NOT_DECLARED.
+      parameters:
+        - $ref: '#/components/parameters/ChecksVersion'
+        - $ref: '#/components/parameters/ReprDigest'
+      requestBody:
+        required: true
+        content:
+          application/gzip:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '204':
+          description: The checks component has the archive
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/ScoreNotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /scores/{score_id}/check-files:
+    parameters:
+      - $ref: '#/components/parameters/ScoreId'
+    put:
+      tags: [Scores]
+      operationId: uploadCheckFiles
+      summary: Upload the check files, which every check gets read-only
+      description: >-
+        The body is a gzip-compressed tar archive, which must match the digest that the score's request declared for the
+        check files. The checks component checks every entry against the sandbox API's rules for an archive before it
+        keeps any. Only a score whose request declared check files takes them. A repeat with the same archive succeeds,
+        and changes nothing. Another client's score answers 404, before anything changes. The 400 means INVALID_REQUEST,
+        DIGEST_MISMATCH or ARCHIVE_REFUSED. The 409 means SCORE_NOT_PENDING. The 422 means ARCHIVE_NOT_DECLARED.
+      parameters:
+        - $ref: '#/components/parameters/ChecksVersion'
+        - $ref: '#/components/parameters/ReprDigest'
+      requestBody:
+        required: true
+        content:
+          application/gzip:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '204':
+          description: The checks component has the archive
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/ScoreNotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /scores/{score_id}/golden-results:
+    parameters:
+      - $ref: '#/components/parameters/ScoreId'
+    put:
+      tags: [Scores]
+      operationId: uploadGoldenResults
+      summary: Upload the golden results, which only a comparison gets
+      description: >-
+        The body is a gzip-compressed tar archive, which must match the digest that the score's request declared for the
+        golden results. The checks component checks every entry against the sandbox API's rules for an archive before it
+        keeps any. Only a score whose request declared golden results takes them. A repeat with the same archive
+        succeeds, and changes nothing. Another client's score answers 404, before anything changes. The 400 means
+        INVALID_REQUEST, DIGEST_MISMATCH or ARCHIVE_REFUSED. The 409 means SCORE_NOT_PENDING. The 422 means
+        ARCHIVE_NOT_DECLARED.
+      parameters:
+        - $ref: '#/components/parameters/ChecksVersion'
+        - $ref: '#/components/parameters/ReprDigest'
+      requestBody:
+        required: true
+        content:
+          application/gzip:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '204':
+          description: The checks component has the archive
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/ScoreNotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /scores/{score_id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/ScoreId'
+    post:
+      tags: [Scores]
+      operationId: cancelScore
+      summary: Cancel a score
+      description: >-
+        A PENDING or RUNNING score ends CANCELED. Its running checks stop, and each check without an outcome ends
+        NOT_ATTEMPTED, with the reason CANCELED. A score that has already ended stays as it ended, and the request
+        succeeds too. Another client's score answers 404.
+      parameters:
+        - $ref: '#/components/parameters/ChecksVersion'
+      responses:
+        '200':
+          description: The score, as it is after the cancel
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Score'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/ScoreNotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
 components:
   securitySchemes:
     clientKey:
@@ -92,7 +378,53 @@ components:
       description: The minor version that the client was built for. The checks component answers in that version
       schema:
         $ref: '#/components/schemas/ChecksVersion'
+    ScoreId:
+      name: score_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/ScoreId'
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: >-
+        A key that the client chooses for this request. It belongs to the calling key, and the checks component keeps
+        it for 48 hours. A retry with the same key and body gets the first response, if that response created a score
+      schema:
+        $ref: '#/components/schemas/IdempotencyKey'
+    MaxWaitSeconds:
+      name: max_wait_seconds
+      in: query
+      required: false
+      description: >-
+        The longest time to wait for a score to end before answering. With 0, the answer comes at once. 60 seconds stays
+        below common proxies' idle timeouts
+      schema:
+        type: integer
+        minimum: 0
+        maximum: 60
+        default: 0
+    CorrelationIdQuery:
+      name: correlation_id
+      in: query
+      required: true
+      description: The client's own id for what it scores
+      schema:
+        $ref: '#/components/schemas/CorrelationId'
+    ReprDigest:
+      name: Repr-Digest
+      in: header
+      required: true
+      description: The archive's SHA-256 digest, as RFC 9530 writes it, with exactly one member
+      schema:
+        $ref: '#/components/schemas/ReprDigest'
   headers:
+    Location:
+      description: The address of the score that the request created
+      schema:
+        type: string
+        format: uri
     RetryAfter:
       description: How many seconds to wait before trying again
       required: true
@@ -106,6 +438,410 @@ components:
         type: string
       example: Bearer
   schemas:
+    ScoreId:
+      type: string
+      format: uuid
+      description: A score's id, a UUID version 7, which never changes
+      example: 01a29f3c-7b21-7c4e-9d10-3e5f7a9b1c2d
+    CorrelationId:
+      type: string
+      description: >-
+        The client's own id for what it scores, such as ACE's run id. Several scores may share one. Its characters are
+        safe in a URL's query, and 200 leave room for a UUID and a purpose
+      pattern: '^[A-Za-z0-9._:-]{1,200}$'
+      example: run-01a29e11-f3c0-7d2a-8b1e-5c4d3a2b1f00
+    IdempotencyKey:
+      type: string
+      description: A key that makes a request safe to retry. 200 characters leave room for a UUID and a purpose
+      minLength: 1
+      maxLength: 200
+      example: score-run-01a29e11-f3c0-7d2a-8b1e-5c4d3a2b1f00-1
+    ClientName:
+      type: string
+      description: A client's configured name, which is its id and never changes
+      pattern: '^[a-z][a-z0-9-]{0,62}$'
+      example: ace-core
+    ReprDigest:
+      type: string
+      description: A SHA-256 digest in RFC 9530's form, with the digest in base64, and no other member
+      pattern: '^sha-256=:[A-Za-z0-9+/]{43}=:$'
+      example: 'sha-256=:X48E9qOokqqrvdts8nOJRJN3OWDUoyWxBf7kbu9DBPE=:'
+    Sha256Digest:
+      type: string
+      description: >-
+        A SHA-256 digest in hex, written as OCI writes one. An archive's digest here is the same digest as its upload's
+        Repr-Digest, which writes it in base64
+      pattern: '^sha256:[0-9a-f]{64}$'
+      example: sha256:5f8a3c1e9b7d2f4a6c8e0b1d3f5a7c9e2b4d6f8a0c1e3b5d7f9a1c3e5b7d9f0a
+    ImageReference:
+      type: string
+      description: >-
+        An image's name, pinned by its digest, as the OCI distribution specification writes a reference. It can't start
+        with a dash
+      pattern: '^[a-z0-9]+([._-][a-z0-9]+)*(:[0-9]+)?([/][a-z0-9]+([._-][a-z0-9]+)*)*@sha256:[0-9a-f]{64}$'
+      maxLength: 512
+      example: ghcr.io/strgm-ai/jdk21@sha256:5f0c2c4d8a1e9b7f3d6a0e2c4b8d1f7a9e3c5b0d2f4a6c8e1b3d5f7a9c0e2b4d
+    CheckId:
+      type: string
+      description: A check's id, from the task, so the same check has the same id in every score. It reads well in logs
+      pattern: '^[a-z0-9][a-z0-9-]{0,62}$'
+      example: held-out-tests
+    CheckKind:
+      type: string
+      description: >-
+        How a check decides. COMMAND runs a command in the check's sandbox, and passes when it exits with code 0. A new
+        kind comes in a minor version
+      enum: [COMMAND]
+    CheckRequest:
+      type: object
+      additionalProperties: false
+      description: One of the task's checks, as the client gives it
+      required: [check_id, name, kind, points, time_limit_seconds, image, argv]
+      properties:
+        check_id:
+          $ref: '#/components/schemas/CheckId'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+          example: The held-out tests pass
+        description:
+          type: string
+          maxLength: 2000
+          description: What the check verifies, in the task's own terms. Plain text, never read as Markdown or HTML
+        kind:
+          $ref: '#/components/schemas/CheckKind'
+        points:
+          type: integer
+          description: What the check is worth. 1 to 1,000 gives three orders of magnitude between checks
+          minimum: 1
+          maximum: 1000
+          example: 60
+        time_limit_seconds:
+          type: integer
+          description: How long the check's command may run, at most the sandbox API's limit for one command
+          minimum: 1
+          maximum: 172800
+          example: 900
+        image:
+          $ref: '#/components/schemas/ImageReference'
+        argv:
+          type: array
+          description: >-
+            The program and its arguments. They run in the workspace with no shell, unless the program is a shell. Linux
+            takes at most 128 KiB in one argument
+          minItems: 1
+          maxItems: 4096
+          items:
+            type: string
+            maxLength: 131072
+          example: [gradle, test, --offline, -PheldOutTests=/read-only]
+    Check:
+      type: object
+      description: A check as the score keeps it. A response's schema, so it may gain properties in a minor version
+      required: [check_id, name, kind, points, time_limit_seconds, image, argv]
+      properties:
+        check_id:
+          $ref: '#/components/schemas/CheckId'
+        name:
+          type: string
+        description:
+          type: string
+          nullable: true
+        kind:
+          $ref: '#/components/schemas/CheckKind'
+        points:
+          type: integer
+        time_limit_seconds:
+          type: integer
+        image:
+          $ref: '#/components/schemas/ImageReference'
+        argv:
+          type: array
+          items:
+            type: string
+    AllowRuleRequest:
+      type: object
+      additionalProperties: false
+      description: >-
+        One host and one port that a check's sandbox may connect to, over TCP. The checks component refuses the host
+        machine, a loopback address (the machine's own), a link-local or private address, and a host outside the
+        operator's configured ceiling, with HOST_NOT_ALLOWED
+      required: [host, port]
+      properties:
+        host:
+          type: string
+          description: A DNS name with no wildcard, or one IP address. 253 characters is a DNS name's longest form
+          pattern: "^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?([.][A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$\
+            |^[0-9a-fA-F:.]+$"
+          maxLength: 253
+          example: repo.maven.apache.org
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+          example: 443
+    AllowRule:
+      type: object
+      description: An allowlist rule as the score keeps it. A response's schema
+      required: [host, port]
+      properties:
+        host:
+          type: string
+        port:
+          type: integer
+    ScoringMethodRequest:
+      type: object
+      additionalProperties: false
+      description: The scoring method that turns the check outcomes into the score, by its name and version
+      required: [name, version]
+      properties:
+        name:
+          type: string
+          pattern: '^[a-z][a-z0-9-]{0,62}$'
+          example: points-fraction
+        version:
+          type: string
+          pattern: '^[0-9]+[.][0-9]+[.][0-9]+$'
+          example: 1.0.0
+    ScoringMethodUsed:
+      type: object
+      description: The scoring method that computed the score, with the digest of the plugin that ran
+      required: [name, version, content_digest]
+      properties:
+        name:
+          type: string
+        version:
+          type: string
+        content_digest:
+          $ref: '#/components/schemas/Sha256Digest'
+    ScoreRequest:
+      type: object
+      additionalProperties: false
+      description: >-
+        What to score and how. Each check's id is unique in the request, or the checks component refuses the request
+        with INVALID_REQUEST
+      required: [correlation_id, scoring_method, checks, workspace_digest]
+      properties:
+        correlation_id:
+          $ref: '#/components/schemas/CorrelationId'
+        scoring_method:
+          $ref: '#/components/schemas/ScoringMethodRequest'
+        checks:
+          type: array
+          description: At most 100 checks, since each one starts a sandbox
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/CheckRequest'
+        workspace_digest:
+          $ref: '#/components/schemas/Sha256Digest'
+        check_files_digest:
+          $ref: '#/components/schemas/Sha256Digest'
+        golden_results_digest:
+          $ref: '#/components/schemas/Sha256Digest'
+        allowlist:
+          type: array
+          description: The hosts that the checks' sandboxes may reach. Left out or empty, the network is closed
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/AllowRuleRequest'
+    ScoreState:
+      type: string
+      description: >-
+        PENDING until the score's archives arrive and it has room, RUNNING while its checks run, then COMPUTED, FAILED
+        or CANCELED. Every state but PENDING and RUNNING is final, and a score never changes once it has ended
+      enum: [PENDING, RUNNING, COMPUTED, FAILED, CANCELED]
+    ScoreFailureReason:
+      type: string
+      description: >-
+        Why a score FAILED. INPUTS_NOT_RECEIVED: a declared archive didn't arrive within 10 minutes. INTERNAL_ERROR: the
+        checks component failed in a way that it logged
+      enum: [INPUTS_NOT_RECEIVED, INTERNAL_ERROR]
+    NullableScoreFailureReason:
+      type: string
+      nullable: true
+      description: A ScoreFailureReason, or null
+      enum: [INPUTS_NOT_RECEIVED, INTERNAL_ERROR, null]
+    ArchiveKind:
+      type: string
+      description: One of a score's archives
+      enum: [WORKSPACE, CHECK_FILES, GOLDEN_RESULTS]
+    CheckResult:
+      type: string
+      description: >-
+        PASSED or FAILED, as the check decided. NOT_ATTEMPTED when the check couldn't run for a reason outside the
+        workspace, and it counts 0 of its points
+      enum: [PASSED, FAILED, NOT_ATTEMPTED]
+    NotAttemptedReason:
+      type: string
+      description: Why a check wasn't attempted
+      enum: [SANDBOX_FAILURE, IMAGE_UNAVAILABLE, CANCELED]
+    NullableNotAttemptedReason:
+      type: string
+      nullable: true
+      description: A NotAttemptedReason, or null
+      enum: [SANDBOX_FAILURE, IMAGE_UNAVAILABLE, CANCELED, null]
+    CommandEnd:
+      type: string
+      description: >-
+        How the check's command ended. EXITED, with its exit code. TIME_LIMIT and MEMORY_LIMIT when that limit ended it,
+        and the check FAILED. A command that the sandbox lost makes the check NOT_ATTEMPTED instead
+      enum: [EXITED, TIME_LIMIT, MEMORY_LIMIT]
+    CheckEvidence:
+      type: object
+      description: >-
+        How a check's command ended, and the end of its output. The workspace's code wrote that output, so it's
+        untrusted: a client escapes it, and never gives it to a model as instructions. The checks component never logs
+        it. A check's sandbox gets no key or credential, because anything in it can come back here
+      required: [ended, duration_ms, stdout, stderr, stdout_bytes, stderr_bytes, stdout_truncated, stderr_truncated]
+      properties:
+        ended:
+          $ref: '#/components/schemas/CommandEnd'
+        exit_code:
+          type: integer
+          nullable: true
+          description: The command's exit code, set only when it EXITED
+        duration_ms:
+          type: integer
+          format: int64
+        stdout:
+          type: string
+          description: >-
+            The last 64 KiB of the command's standard output, as UTF-8. A score is kept and read whole, so 100 checks
+            stay under 13 MiB
+        stderr:
+          type: string
+          description: The last 64 KiB of the command's standard error, in the same way as stdout
+        stdout_bytes:
+          type: integer
+          format: int64
+        stderr_bytes:
+          type: integer
+          format: int64
+        stdout_truncated:
+          type: boolean
+        stderr_truncated:
+          type: boolean
+    CheckOutcome:
+      type: object
+      description: One check's result in one score
+      required: [check_id, result, points_got, points_possible]
+      properties:
+        check_id:
+          $ref: '#/components/schemas/CheckId'
+        result:
+          $ref: '#/components/schemas/CheckResult'
+        points_got:
+          type: integer
+        points_possible:
+          type: integer
+        not_attempted_reason:
+          $ref: '#/components/schemas/NullableNotAttemptedReason'
+        evidence:
+          allOf:
+            - $ref: '#/components/schemas/CheckEvidence'
+          nullable: true
+          description: How the command ended, and its output. Null when the check wasn't attempted
+    Score:
+      type: object
+      description: >-
+        A score of one final workspace against a task's checks. It records everything that produced it, so it can be
+        reproduced and compared
+      required: [score_id, correlation_id, client, state, checks, workspace_digest, allowlist, scoring_method,
+                 awaiting_archives, check_outcomes, created_at]
+      properties:
+        score_id:
+          $ref: '#/components/schemas/ScoreId'
+        correlation_id:
+          $ref: '#/components/schemas/CorrelationId'
+        client:
+          $ref: '#/components/schemas/ClientName'
+        state:
+          $ref: '#/components/schemas/ScoreState'
+        failure_reason:
+          $ref: '#/components/schemas/NullableScoreFailureReason'
+        checks:
+          type: array
+          items:
+            $ref: '#/components/schemas/Check'
+        workspace_digest:
+          $ref: '#/components/schemas/Sha256Digest'
+        check_files_digest:
+          allOf:
+            - $ref: '#/components/schemas/Sha256Digest'
+          nullable: true
+        golden_results_digest:
+          allOf:
+            - $ref: '#/components/schemas/Sha256Digest'
+          nullable: true
+        allowlist:
+          type: array
+          items:
+            $ref: '#/components/schemas/AllowRule'
+        scoring_method:
+          $ref: '#/components/schemas/ScoringMethodUsed'
+        awaiting_archives:
+          type: array
+          description: The declared archives that haven't arrived yet. Empty once the score leaves PENDING
+          items:
+            $ref: '#/components/schemas/ArchiveKind'
+        check_outcomes:
+          type: array
+          description: The outcomes recorded so far, in the checks' order. Complete once the score is COMPUTED
+          items:
+            $ref: '#/components/schemas/CheckOutcome'
+        complete:
+          type: boolean
+          nullable: true
+          description: Whether every check was attempted. Set once the score is COMPUTED
+        total_percent:
+          type: number
+          format: double
+          nullable: true
+          description: The score's total, from 0 to 100, as its scoring method computed it. Set once it's COMPUTED
+          minimum: 0
+          maximum: 100
+        created_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+          nullable: true
+    ScoreSummary:
+      type: object
+      description: A score in a list, without its checks and outcomes
+      required: [score_id, correlation_id, state, created_at]
+      properties:
+        score_id:
+          $ref: '#/components/schemas/ScoreId'
+        correlation_id:
+          $ref: '#/components/schemas/CorrelationId'
+        state:
+          $ref: '#/components/schemas/ScoreState'
+        complete:
+          type: boolean
+          nullable: true
+        total_percent:
+          type: number
+          format: double
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+          nullable: true
+    ScoreList:
+      type: object
+      required: [scores]
+      properties:
+        scores:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScoreSummary'
     ChecksVersion:
       type: string
       description: A minor version of this API, written as its major and minor numbers
@@ -120,11 +856,20 @@ components:
       enum:
         - INVALID_REQUEST
         - UNSUPPORTED_VERSION
+        - DIGEST_MISMATCH
+        - ARCHIVE_REFUSED
         - UNAUTHORIZED
         - NOT_FOUND
+        - SCORE_NOT_FOUND
         - METHOD_NOT_ALLOWED
         - NOT_ACCEPTABLE
         - UNSUPPORTED_MEDIA_TYPE
+        - IDEMPOTENCY_KEY_IN_USE
+        - SCORE_NOT_PENDING
+        - IDEMPOTENCY_KEY_REUSED
+        - SCORING_METHOD_UNKNOWN
+        - HOST_NOT_ALLOWED
+        - ARCHIVE_NOT_DECLARED
         - PAYLOAD_TOO_LARGE
         - RATE_LIMITED
         - INTERNAL_ERROR
@@ -177,7 +922,8 @@ components:
         The request isn't valid. INVALID_REQUEST: a field breaks the document's rules, or is unknown, or an enum's value
         is unknown. The same code covers a body that can't be read, a parameter of the wrong type, and a missing
         parameter or header. UNSUPPORTED_VERSION: the checks component doesn't support the version that the
-        Checks-Version header names.
+        Checks-Version header names. DIGEST_MISMATCH: an archive doesn't match its digest. ARCHIVE_REFUSED: an archive
+        holds an entry that the sandbox API's rules for an archive refuse.
       content:
         application/problem+json:
           schema:
@@ -187,6 +933,10 @@ components:
               $ref: '#/components/examples/UnknownFieldProblem'
             unsupportedVersion:
               $ref: '#/components/examples/UnsupportedVersionProblem'
+            digestMismatch:
+              $ref: '#/components/examples/DigestMismatchProblem'
+            archiveRefused:
+              $ref: '#/components/examples/ArchiveRefusedProblem'
     Unauthorized:
       description: The request has no key, or a key that doesn't work
       headers:
@@ -203,6 +953,51 @@ components:
             detail: null
             code: UNAUTHORIZED
             field: Authorization
+    ScoreNotFound:
+      description: No score of the calling client has this id. Another client's score answers this too
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: tag:strgm-ai.com,2026:code-checks:problem:score-not-found
+            title: No score has this id
+            status: 404
+            detail: null
+            code: SCORE_NOT_FOUND
+            field: score_id
+    Conflict:
+      description: >-
+        The request can't be taken now. IDEMPOTENCY_KEY_IN_USE: a request with the same idempotency key hasn't finished
+        yet. SCORE_NOT_PENDING: the score has left PENDING, so it takes no other archive.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            idempotencyKeyInUse:
+              $ref: '#/components/examples/IdempotencyKeyInUseProblem'
+            scoreNotPending:
+              $ref: '#/components/examples/ScoreNotPendingProblem'
+    Unprocessable:
+      description: >-
+        The request is valid, but the checks component can't do what it asks. IDEMPOTENCY_KEY_REUSED: the idempotency
+        key came before with another body. SCORING_METHOD_UNKNOWN: no installed scoring method has that name and
+        version. HOST_NOT_ALLOWED: the allowlist names a host that a check may not reach. ARCHIVE_NOT_DECLARED: the
+        score's request declared no such archive.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            idempotencyKeyReused:
+              $ref: '#/components/examples/IdempotencyKeyReusedProblem'
+            scoringMethodUnknown:
+              $ref: '#/components/examples/ScoringMethodUnknownProblem'
+            hostNotAllowed:
+              $ref: '#/components/examples/HostNotAllowedProblem'
+            archiveNotDeclared:
+              $ref: '#/components/examples/ArchiveNotDeclaredProblem'
     NotAcceptable:
       description: The request's Accept header allows none of the operation's media types
       content:
@@ -278,6 +1073,253 @@ components:
             code: INTERNAL_ERROR
             field: null
   examples:
+    JavaTaskScoreRequest:
+      summary: The introduction's example, a Java task with three checks
+      value:
+        correlation_id: run-01a29e11-f3c0-7d2a-8b1e-5c4d3a2b1f00
+        scoring_method:
+          name: points-fraction
+          version: 1.0.0
+        checks:
+          - check_id: builds
+            name: It builds
+            kind: COMMAND
+            points: 10
+            time_limit_seconds: 900
+            image: ghcr.io/strgm-ai/jdk21@sha256:5f0c2c4d8a1e9b7f3d6a0e2c4b8d1f7a9e3c5b0d2f4a6c8e1b3d5f7a9c0e2b4d
+            argv: [gradle, assemble, --offline]
+          - check_id: unit-tests
+            name: The unit tests pass
+            kind: COMMAND
+            points: 30
+            time_limit_seconds: 900
+            image: ghcr.io/strgm-ai/jdk21@sha256:5f0c2c4d8a1e9b7f3d6a0e2c4b8d1f7a9e3c5b0d2f4a6c8e1b3d5f7a9c0e2b4d
+            argv: [gradle, test, --offline]
+          - check_id: held-out-tests
+            name: The held-out tests pass
+            kind: COMMAND
+            points: 60
+            time_limit_seconds: 900
+            image: ghcr.io/strgm-ai/jdk21@sha256:5f0c2c4d8a1e9b7f3d6a0e2c4b8d1f7a9e3c5b0d2f4a6c8e1b3d5f7a9c0e2b4d
+            argv: [gradle, test, --offline, -PheldOutTests=/read-only]
+        workspace_digest: sha256:5f8a3c1e9b7d2f4a6c8e0b1d3f5a7c9e2b4d6f8a0c1e3b5d7f9a1c3e5b7d9f0a
+        check_files_digest: sha256:9c1e3a5b7d9f0b2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d
+    PendingScore:
+      summary: A score that waits for its check files
+      value:
+        score_id: 01a29f3c-7b21-7c4e-9d10-3e5f7a9b1c2d
+        correlation_id: run-01a29e11-f3c0-7d2a-8b1e-5c4d3a2b1f00
+        client: ace-core
+        state: PENDING
+        failure_reason: null
+        checks:
+          - check_id: builds
+            name: It builds
+            kind: COMMAND
+            points: 10
+            time_limit_seconds: 900
+            image: ghcr.io/strgm-ai/jdk21@sha256:5f0c2c4d8a1e9b7f3d6a0e2c4b8d1f7a9e3c5b0d2f4a6c8e1b3d5f7a9c0e2b4d
+            argv: [gradle, assemble, --offline]
+          - check_id: unit-tests
+            name: The unit tests pass
+            kind: COMMAND
+            points: 30
+            time_limit_seconds: 900
+            image: ghcr.io/strgm-ai/jdk21@sha256:5f0c2c4d8a1e9b7f3d6a0e2c4b8d1f7a9e3c5b0d2f4a6c8e1b3d5f7a9c0e2b4d
+            argv: [gradle, test, --offline]
+          - check_id: held-out-tests
+            name: The held-out tests pass
+            kind: COMMAND
+            points: 60
+            time_limit_seconds: 900
+            image: ghcr.io/strgm-ai/jdk21@sha256:5f0c2c4d8a1e9b7f3d6a0e2c4b8d1f7a9e3c5b0d2f4a6c8e1b3d5f7a9c0e2b4d
+            argv: [gradle, test, --offline, -PheldOutTests=/read-only]
+        workspace_digest: sha256:5f8a3c1e9b7d2f4a6c8e0b1d3f5a7c9e2b4d6f8a0c1e3b5d7f9a1c3e5b7d9f0a
+        check_files_digest: sha256:9c1e3a5b7d9f0b2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d
+        golden_results_digest: null
+        allowlist: []
+        scoring_method:
+          name: points-fraction
+          version: 1.0.0
+          content_digest: sha256:2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d0f2a4c6e8b1d3f
+        awaiting_archives: [CHECK_FILES]
+        check_outcomes: []
+        complete: null
+        total_percent: null
+        created_at: '2026-12-25T10:00:00Z'
+        ended_at: null
+    ComputedScore:
+      summary: The introduction's example, scored at 40%
+      value:
+        score_id: 01a29f3c-7b21-7c4e-9d10-3e5f7a9b1c2d
+        correlation_id: run-01a29e11-f3c0-7d2a-8b1e-5c4d3a2b1f00
+        client: ace-core
+        state: COMPUTED
+        failure_reason: null
+        checks:
+          - check_id: builds
+            name: It builds
+            kind: COMMAND
+            points: 10
+            time_limit_seconds: 900
+            image: ghcr.io/strgm-ai/jdk21@sha256:5f0c2c4d8a1e9b7f3d6a0e2c4b8d1f7a9e3c5b0d2f4a6c8e1b3d5f7a9c0e2b4d
+            argv: [gradle, assemble, --offline]
+          - check_id: unit-tests
+            name: The unit tests pass
+            kind: COMMAND
+            points: 30
+            time_limit_seconds: 900
+            image: ghcr.io/strgm-ai/jdk21@sha256:5f0c2c4d8a1e9b7f3d6a0e2c4b8d1f7a9e3c5b0d2f4a6c8e1b3d5f7a9c0e2b4d
+            argv: [gradle, test, --offline]
+          - check_id: held-out-tests
+            name: The held-out tests pass
+            kind: COMMAND
+            points: 60
+            time_limit_seconds: 900
+            image: ghcr.io/strgm-ai/jdk21@sha256:5f0c2c4d8a1e9b7f3d6a0e2c4b8d1f7a9e3c5b0d2f4a6c8e1b3d5f7a9c0e2b4d
+            argv: [gradle, test, --offline, -PheldOutTests=/read-only]
+        workspace_digest: sha256:5f8a3c1e9b7d2f4a6c8e0b1d3f5a7c9e2b4d6f8a0c1e3b5d7f9a1c3e5b7d9f0a
+        check_files_digest: sha256:9c1e3a5b7d9f0b2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d
+        golden_results_digest: null
+        allowlist: []
+        scoring_method:
+          name: points-fraction
+          version: 1.0.0
+          content_digest: sha256:2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d0f2a4c6e8b1d3f
+        awaiting_archives: []
+        check_outcomes:
+          - check_id: builds
+            result: PASSED
+            points_got: 10
+            points_possible: 10
+            not_attempted_reason: null
+            evidence:
+              ended: EXITED
+              exit_code: 0
+              duration_ms: 41200
+              stdout: "BUILD SUCCESSFUL in 41s"
+              stderr: ''
+              stdout_bytes: 5120
+              stderr_bytes: 0
+              stdout_truncated: false
+              stderr_truncated: false
+          - check_id: unit-tests
+            result: PASSED
+            points_got: 30
+            points_possible: 30
+            not_attempted_reason: null
+            evidence:
+              ended: EXITED
+              exit_code: 0
+              duration_ms: 52800
+              stdout: "BUILD SUCCESSFUL in 52s"
+              stderr: ''
+              stdout_bytes: 9216
+              stderr_bytes: 0
+              stdout_truncated: false
+              stderr_truncated: false
+          - check_id: held-out-tests
+            result: FAILED
+            points_got: 0
+            points_possible: 60
+            not_attempted_reason: null
+            evidence:
+              ended: EXITED
+              exit_code: 1
+              duration_ms: 58300
+              stdout: "LedgerTest > balanceAfterRefund() FAILED\\n48 tests completed, 2 failed"
+              stderr: ''
+              stdout_bytes: 81920
+              stderr_bytes: 0
+              stdout_truncated: true
+              stderr_truncated: false
+        complete: true
+        total_percent: 40.0
+        created_at: '2026-12-25T10:00:00Z'
+        ended_at: '2026-12-25T10:03:12Z'
+    ScoreListWithOne:
+      summary: One score for a run
+      value:
+        scores:
+          - score_id: 01a29f3c-7b21-7c4e-9d10-3e5f7a9b1c2d
+            correlation_id: run-01a29e11-f3c0-7d2a-8b1e-5c4d3a2b1f00
+            state: COMPUTED
+            complete: true
+            total_percent: 40.0
+            created_at: '2026-12-25T10:00:00Z'
+            ended_at: '2026-12-25T10:03:12Z'
+    DigestMismatchProblem:
+      summary: An archive that doesn't match its declared digest
+      value:
+        type: tag:strgm-ai.com,2026:code-checks:problem:digest-mismatch
+        title: The archive doesn't match its digest
+        status: 400
+        detail: The archive may have been cut short on the way
+        code: DIGEST_MISMATCH
+        field: Repr-Digest
+    ArchiveRefusedProblem:
+      summary: An archive with an entry that the sandbox API's rules refuse
+      value:
+        type: tag:strgm-ai.com,2026:code-checks:problem:archive-refused
+        title: The archive holds an entry that the rules refuse
+        status: 400
+        detail: tests/../../etc leaves the archive's root
+        code: ARCHIVE_REFUSED
+        field: null
+    IdempotencyKeyInUseProblem:
+      summary: A retry while the first request still runs
+      value:
+        type: tag:strgm-ai.com,2026:code-checks:problem:idempotency-key-in-use
+        title: A request with this idempotency key hasn't finished
+        status: 409
+        detail: null
+        code: IDEMPOTENCY_KEY_IN_USE
+        field: Idempotency-Key
+    ScoreNotPendingProblem:
+      summary: An archive for a score that has started
+      value:
+        type: tag:strgm-ai.com,2026:code-checks:problem:score-not-pending
+        title: The score has left PENDING
+        status: 409
+        detail: The score is RUNNING
+        code: SCORE_NOT_PENDING
+        field: null
+    IdempotencyKeyReusedProblem:
+      summary: An idempotency key that came before with another body
+      value:
+        type: tag:strgm-ai.com,2026:code-checks:problem:idempotency-key-reused
+        title: The idempotency key came before with another body
+        status: 422
+        detail: null
+        code: IDEMPOTENCY_KEY_REUSED
+        field: Idempotency-Key
+    ScoringMethodUnknownProblem:
+      summary: A scoring method that isn't installed
+      value:
+        type: tag:strgm-ai.com,2026:code-checks:problem:scoring-method-unknown
+        title: No installed scoring method has this name and version
+        status: 422
+        detail: points-fraction 2.0.0 isn't installed
+        code: SCORING_METHOD_UNKNOWN
+        field: scoring_method
+    HostNotAllowedProblem:
+      summary: An allowlist that names a private address
+      value:
+        type: tag:strgm-ai.com,2026:code-checks:problem:host-not-allowed
+        title: A check may not reach this host
+        status: 422
+        detail: 10.0.0.5 is a private address
+        code: HOST_NOT_ALLOWED
+        field: allowlist[0].host
+    ArchiveNotDeclaredProblem:
+      summary: Golden results for a score that declared none
+      value:
+        type: tag:strgm-ai.com,2026:code-checks:problem:archive-not-declared
+        title: The score's request declared no such archive
+        status: 422
+        detail: The request declared no golden results
+        code: ARCHIVE_NOT_DECLARED
+        field: null
     UnknownFieldProblem:
       summary: A request with a field that the checks component doesn't know
       value:

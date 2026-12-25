@@ -7,24 +7,15 @@ It's designed as part of ACE v2: see [ACE v2 Domain Model][design].
 ## The API
 
 The checks' contract is an OpenAPI document, [`checks.yaml`][contract], at version 1.0.0, which isn't released yet. A
-client asks for a score of a final workspace against a task's checks, with one scoring method. Each check runs in a
-new sandbox, through the sandbox API. Each client has a client key of its own, and sees only its own scores.
-[`docs/problems.md`](docs/problems.md) explains each error.
+client asks for a score of a final workspace against a task's checks, with one scoring method. It uploads the final
+workspace, and the check files and golden results when the task has them. Then it waits for the score. Each check
+runs in a new sandbox, through the sandbox API 1.2, with the check files read-only. Each client has a client key of its
+own, and sees only its own scores. [`docs/problems.md`](docs/problems.md) explains each error.
 
-The document now holds the rules that every operation follows: keys, isolation, versions, evolution and errors. Its
-operations come in the next pull requests, as [the plan][plan] splits them.
-
-A client key is `cck_` and 43 base64url characters. The checks component's configuration holds only each key's SHA-256
-hash. To make a key and its hash:
-
-```sh
-key="cck_$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
-printf '%s' "$key" | shasum -a 256 | cut -d ' ' -f 1
-```
-
-Give the key to the client, and put the hash, 64 lowercase hex digits, in the checks component's configuration. A
-client holds at most two keys, so that it can rotate them. The configuration's own key comes with the checks component
-itself.
+Three parts come in the next pull request, as [the plan][plan] splits them:
+- the scoring methods' list;
+- COMPARE checks;
+- the feedback for the user who started the run.
 
 `./gradlew build` validates the document, and generates and compiles the Spring server and client interfaces from it.
 
