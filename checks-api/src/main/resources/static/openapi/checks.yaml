@@ -6,48 +6,62 @@ info:
     name: Prosperity Public License 3.0.0
     url: https://github.com/StrGm-AI-Ltd/code-checks/blob/main/LICENSE.md
   description: >-
-    Scores a finished workspace against a task's checks. ACE uses it to score a run, and a coding factory can use it as
-    its validator.
+    The checks component scores an agent's final workspace against a task's checks. ACE uses it to score a run, and
+    a coding factory can use it as its validator.
 
 
-    **An example.** An agent finishes a Java task. ACE asks for a score of its final workspace, with three checks: "it
-    builds" (10 points), "the unit tests pass" (30) and "the held-out tests pass" (60). The held-out tests are files
-    that the agent never saw. The build and the unit tests pass, and two held-out tests fail. So the score is 40 out of
-    100, with each check's outcome and the end of its output.
+    **An example.** An agent finishes a Java task. ACE asks for a score of its final workspace, with three checks:
+    "it builds" (10 points), "the unit tests pass" (30) and "the held-out tests pass" (60). The held-out tests are
+    check files: files that the agent never saw during its run. The build and the unit tests pass, and two held-out
+    tests fail. So, with the points-fraction scoring method, the score's total is 40%, with each check's outcome and
+    the end of its output.
 
 
-    **Clients and keys.** Each client, such as ACE's core or a coding factory, has a key of its own. A score records
-    the client that asked for it, and a client sees only its own scores: another client's score answers 404. The
-    service refuses to start without its clients' keys, and keeps only a SHA-256 hash of each key. It listens on the
-    local machine only, so no sandbox reaches it. So an agent never reaches the checks, or the files that they hold
-    back.
+    **Clients and keys.** Each client, such as ACE's core or a coding factory, has a client key of its own. Every
+    request needs one, and no sandbox holds one. A key is `cck_` and 43 base64url characters: 256 random bits, with
+    a prefix that lets a secret scanner find a leaked key. The service's configuration holds each client's name and
+    the SHA-256 hashes of its keys, never a key. A client may hold two keys during a rotation. The service refuses
+    to start if a client has no hash, a hash is malformed, or two clients share one. Removing a hash ends its key at
+    the next restart. A score records its client by the configured name, never by a key. A client reads, uploads to,
+    lists and cancels only its own scores. Another client's score answers 404, before anything changes.
 
 
-    **Isolation.** Each check runs in a new sandbox, through the sandbox API, with the service's own key. So one
-    check's code can't change what the next check sees. A check's sandbox starts from the check's image, pinned by its
-    digest: the SHA-256 hash that names the image's exact content. Its network is closed, unless the score's allowlist
-    names hosts that it may reach.
+    **Isolation.** Each check runs in a new sandbox, through the sandbox API, with the checks component's own
+    service key for that API. A check's sandbox starts from the check's image, pinned by its digest: the SHA-256
+    hash that names the image's exact content. Its network is closed, unless the score's allowlist (the hosts that a
+    check may reach) names some. The allowlist never names the host machine.
 
 
-    **Evolution.** The service refuses a request field that it doesn't know, with a 400 that names the field. So a
-    client that sends a newer kind of check gets either that kind or an error. A response's enum may gain values in a
-    minor version, and a client treats a value that it doesn't know as unknown.
+    **What isolation stops, and what it doesn't.** No agent holds a client key. So during its run, an agent never
+    reaches the checks component or the check files. During a check, the workspace's code runs beside the check
+    files, which sit read-only beside the workspace. That code can read them and print them into its output. It can
+    send them to a host on the score's allowlist, and it can set its own exit code. It can't change them, and it
+    never sees a golden result: a comparison runs in a second sandbox, which never runs the workspace's code. So a
+    client never shows a check's output to an agent.
 
 
-    A response may gain properties in a minor version, and a client ignores a property that it doesn't know. So a
-    client's JSON mapper accepts unknown properties.
+    **Versions.** Each request names, in its `Checks-Version` header, the minor version that its client was built
+    for, such as `1.0`. The service answers in that version, and sends no enum value or property that a newer
+    version added. A version that the service doesn't support gets a 400 that lists the supported ones.
+
+
+    **Evolution.** The service refuses a request field that it doesn't know, with a 400 that names the field. It
+    refuses a value that it doesn't know in a request's enum in the same way. So a client that sends a newer kind of
+    check gets either that kind or an error. A request schema is closed. When a response returns what a request
+    sent, it uses an open schema of its own. A response may gain properties in a minor version, and a client ignores
+    a property that it doesn't know. So a client's JSON mapper accepts unknown properties.
 
 
     Every error has RFC 9457's problem details. The service serves the page that explains each problem at
     `/docs/problems.md`.
 servers:
   - url: http://localhost:8092
-    description: The checks service, for its clients. It listens on the local machine only
+    description: The checks component, for its clients, on the local machine's loopback interface
 security:
   - clientKey: []
 tags:
   - name: Scores
-    description: Scoring a finished workspace against a task's checks
+    description: Scoring a final workspace against a task's checks
   - name: Scoring methods
     description: The rules that turn check outcomes into a score
 paths: {}
@@ -56,24 +70,29 @@ components:
     clientKey:
       type: http
       scheme: bearer
-      description: A client's own key. It works for that client's scores only
+      description: A client key, `cck_` and 43 base64url characters. It works for that client's scores only
   headers:
     RetryAfter:
       description: How many seconds to wait before trying again
+      required: true
       schema:
         type: integer
         minimum: 1
     WwwAuthenticate:
-      description: The scheme that the request must use
+      description: The scheme that the request must use, as RFC 9110 requires on every 401
+      required: true
       schema:
         type: string
       example: Bearer
   schemas:
     ProblemCode:
       type: string
-      description: What went wrong, for a program to act on. It may gain values in a minor version
+      description: >-
+        What went wrong, for a program to act on. It may gain values in a minor version, which the service sends only
+        to a client that names that version
       enum:
         - INVALID_REQUEST
+        - VERSION_UNSUPPORTED
         - UNAUTHORIZED
         - NOT_FOUND
         - METHOD_NOT_ALLOWED
@@ -85,8 +104,8 @@ components:
     Problem:
       type: object
       description: >-
-        RFC 9457's problem details, with two fields of this API's own. Each code has its own type and title, and the
-        title never changes from one occurrence to the next
+        RFC 9457's problem details, with fields of this API's own. Each code has its own type and title, and the title
+        never changes from one occurrence to the next
       required: [type, title, status, code]
       properties:
         type:
@@ -111,12 +130,28 @@ components:
           type: string
           description: The field, parameter or header that the request got wrong, when one is to blame
           nullable: true
-          example: checks[0].timeout
+          example: checks[0].retry_count
+        supported_versions:
+          type: array
+          description: The minor versions that the service supports. Set only with VERSION_UNSUPPORTED
+          nullable: true
+          items:
+            type: string
+            pattern: '^[0-9]+[.][0-9]+$'
+          example: ['1.0']
+        limit_bytes:
+          type: integer
+          format: int64
+          description: The largest body that the operation takes, in bytes. Set only with PAYLOAD_TOO_LARGE
+          nullable: true
+          example: 2147483648
   responses:
     BadRequest:
       description: >-
-        The request isn't valid. INVALID_REQUEST: a field breaks the document's rules, or is unknown. The same code
-        covers a body that can't be read, a parameter of the wrong type, and a missing parameter or header.
+        The request isn't valid. INVALID_REQUEST: a field breaks the document's rules, or is unknown, or an enum's value
+        is unknown. The same code covers a body that can't be read, a parameter of the wrong type, and a missing
+        parameter or header. VERSION_UNSUPPORTED: the service doesn't support the version that the Checks-Version
+        header names.
       content:
         application/problem+json:
           schema:
@@ -124,6 +159,8 @@ components:
           examples:
             unknownField:
               $ref: '#/components/examples/UnknownFieldProblem'
+            versionUnsupported:
+              $ref: '#/components/examples/VersionUnsupportedProblem'
     Unauthorized:
       description: The request has no key, or a key that doesn't work
       headers:
@@ -163,11 +200,11 @@ components:
             type: tag:strgm-ai.com,2026:code-checks:problem:unsupported-media-type
             title: The body's media type isn't supported here
             status: 415
-            detail: The workspace takes application/gzip
+            detail: The final workspace's upload takes application/gzip
             code: UNSUPPORTED_MEDIA_TYPE
             field: Content-Type
     PayloadTooLarge:
-      description: The body is larger than the service's configured limit for the operation. The detail names the limit
+      description: The body is larger than the service's configured limit for the operation, which limit_bytes gives
       content:
         application/problem+json:
           schema:
@@ -179,8 +216,11 @@ components:
             detail: This service takes archives of at most 2 GiB
             code: PAYLOAD_TOO_LARGE
             field: null
+            limit_bytes: 2147483648
     TooManyRequests:
-      description: The calling key sends requests too fast (RATE_LIMITED)
+      description: >-
+        The caller sends requests too fast (RATE_LIMITED). A request with a missing or wrong key counts against its
+        address, so the limit also slows anyone who guesses keys
       headers:
         Retry-After:
           $ref: '#/components/headers/RetryAfter'
@@ -190,7 +230,7 @@ components:
             $ref: '#/components/schemas/Problem'
           example:
             type: tag:strgm-ai.com,2026:code-checks:problem:rate-limited
-            title: The key sends requests too fast
+            title: The caller sends requests too fast
             status: 429
             detail: null
             code: RATE_LIMITED
@@ -217,4 +257,14 @@ components:
         status: 400
         detail: The service doesn't know this field
         code: INVALID_REQUEST
-        field: checks[0].timeout
+        field: checks[0].retry_count
+    VersionUnsupportedProblem:
+      summary: A request that names a version which the service doesn't support
+      value:
+        type: tag:strgm-ai.com,2026:code-checks:problem:version-unsupported
+        title: The service doesn't support this version
+        status: 400
+        detail: This service supports version 1.0
+        code: VERSION_UNSUPPORTED
+        field: Checks-Version
+        supported_versions: ['1.0']

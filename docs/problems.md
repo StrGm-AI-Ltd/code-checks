@@ -10,25 +10,32 @@ at `/docs/problems.md`, so it matches the version that runs, and it works withou
   check's output or a file's content.
 - `field` names the field, parameter or header that the request got wrong, when one is to blame.
 
-A new code may arrive in a minor version. A client treats a code that it doesn't know by its HTTP status.
+A new code may arrive in a minor version. The service sends it only to a client that names that version in its
+`Checks-Version` header. A client that still meets a code that it doesn't know treats it by its HTTP status.
 
 ## 400: the request is wrong
 
 ### invalid-request
 
 Code `INVALID_REQUEST`. The request breaks one of the document's rules:
-- a field's value is outside its rules, or a field is unknown;
+- a field's value is outside its rules, a field is unknown, or an enum's value is unknown;
 - the body can't be read;
 - a parameter has the wrong type;
 - a parameter or a header is missing.
 
 Fix the request before sending it again.
 
+### version-unsupported
+
+Code `VERSION_UNSUPPORTED`. The service doesn't support the minor version that the request's `Checks-Version` header
+names. `supported_versions` lists the ones that it does. Send a version from that list, or use a newer service.
+
 ## 401: the key
 
 ### unauthorized
 
-Code `UNAUTHORIZED`. The request has no key, or a key that doesn't work. Send the client's key as a bearer token.
+Code `UNAUTHORIZED`. The request has no key, or a key that doesn't work. Send the client's key in the
+`Authorization` header, as `Bearer` and the key.
 
 ## 404: nothing has this address
 
@@ -55,14 +62,15 @@ Code `UNSUPPORTED_MEDIA_TYPE`. The body's media type isn't the one that the oper
 
 ### payload-too-large
 
-Code `PAYLOAD_TOO_LARGE`. The body is larger than the service's configured limit for the operation. The `detail`
-names the limit.
+Code `PAYLOAD_TOO_LARGE`. The body is larger than the service's configured limit for the operation. The
+`limit_bytes` field gives the limit, in bytes.
 
 ## 429: too many
 
 ### rate-limited
 
-Code `RATE_LIMITED`. The calling key sends requests too fast. Try again after the seconds that the `Retry-After` header
+Code `RATE_LIMITED`. The caller sends requests too fast. A request with a missing or wrong key counts against its
+address, so the limit also slows anyone who guesses keys. Try again after the seconds that the `Retry-After` header
 gives.
 
 ## 500: the service

@@ -1,25 +1,35 @@
 # Code checks
 
-Checks and scoring for a finished workspace, usable by ACE and by a coding factory as its validator.
+Checks and scoring for an agent's final workspace, usable by ACE and by a coding factory as its validator.
 
 It's designed as part of ACE v2: see [ACE v2 Domain Model][design].
 
 ## The API
 
 The checks' contract is an OpenAPI document, [`checks.yaml`][contract], at version 1.0.0, which isn't released yet. A
-client asks for a score of a finished workspace against a task's checks, with one scoring method. Each check runs in
-a new sandbox, through the sandbox API. Each client has a key of its own, and sees only its own scores.
+client asks for a score of a final workspace against a task's checks, with one scoring method. Each check runs in a
+new sandbox, through the sandbox API. Each client has a client key of its own, and sees only its own scores.
 [`docs/problems.md`](docs/problems.md) explains each error.
 
-The document now holds the rules that every operation follows: keys, isolation, evolution and errors. Its
-operations come in the next pull request, as [the plan][plan] splits it.
+The document now holds the rules that every operation follows: keys, isolation, versions, evolution and errors. Its
+operations come in the next pull requests, as [the plan][plan] splits them.
+
+A client key is `cck_` and 43 base64url characters. The service's configuration holds only each key's SHA-256 hash.
+To make a key and its hash:
+
+```sh
+key="cck_$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
+printf '%s' "$key" | shasum -a 256 | cut -d ' ' -f 1
+```
+
+Give the key to the client, and put the hash in the service's configuration.
 
 `./gradlew build` validates the document, and generates and compiles the Spring server and client interfaces from it.
 
 A response may gain properties in a minor version. So a client's JSON mapper must accept properties that it doesn't
 know. Jackson 3's mappers, Spring's included, accept them by default. Jackson 2's `ObjectMapper` refuses them, so a
 Jackson 2 client turns its `FAIL_ON_UNKNOWN_PROPERTIES` off. `UnknownPropertyTest` reads a problem with an unknown
-property through Spring's converter.
+property, and one with an unknown code, through Spring's converter.
 
 The `checks-api` jar holds the document, the problems page and the generated code, at the contract's version. The
 build needs Java 21.
