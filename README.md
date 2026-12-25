@@ -12,6 +12,18 @@ workspace, and the check files and golden results when the task has them. Then i
 runs in a new sandbox, through the sandbox API 1.2, with the check files read-only. Each client has a client key of its
 own, and sees only its own scores. [`docs/problems.md`](docs/problems.md) explains each error.
 
+A client key is `cck_` and 43 base64url characters. The checks component's configuration holds only each key's SHA-256
+hash. To make a key and its hash:
+
+```sh
+key="cck_$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
+printf '%s' "$key" | shasum -a 256 | cut -d ' ' -f 1
+```
+
+Give the key to the client, and put the hash, 64 lowercase hex digits, in the checks component's configuration. A
+client holds at most two keys, so that it can rotate them. The configuration's own key comes with the checks component
+itself.
+
 Three parts come in the next pull request, as [the plan][plan] splits them:
 - the scoring methods' list;
 - COMPARE checks;

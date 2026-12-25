@@ -1,0 +1,49 @@
+# Samples that checkNullableCopies must refuse. Each one is a document's components, cut down to the problem.
+an enum copy that lost a value:
+  components:
+    schemas:
+      Verdict:
+        type: string
+        enum: [PASSED, FAILED]
+      NullableVerdict:
+        type: string
+        nullable: true
+        enum: [PASSED, null]
+a copy without nullable:
+  components:
+    schemas:
+      Digest:
+        type: string
+        pattern: '^sha256:[0-9a-f]{64}$'
+      NullableDigest:
+        type: string
+        pattern: '^sha256:[0-9a-f]{64}$'
+a copy with another pattern:
+  components:
+    schemas:
+      Digest:
+        type: string
+        pattern: '^sha256:[0-9a-f]{64}$'
+      NullableDigest:
+        type: string
+        nullable: true
+        pattern: '^sha256:[0-9a-f]+$'
+a copy of no type:
+  components:
+    schemas:
+      NullableDigest:
+        type: string
+        nullable: true
+nullable beside allOf:
+  components:
+    schemas:
+      Digest:
+        type: string
+      Outcome:
+        type: object
+        properties:
+          digest:
+            type: string
+            nullable: true
+            allOf:
+              - $ref: '#/components/schemas/Digest'

@@ -28,19 +28,32 @@ Fix the request before sending it again.
 ### unsupported-version
 
 Code `UNSUPPORTED_VERSION`. The checks component doesn't support the minor version that the request's `Checks-Version`
-header names. `supported_versions` lists the ones that it does. Send a version from that list, or use a newer service.
+header names. `supported_versions` lists the ones that it does. Send a version from that list, or use a newer checks
+component.
+
+### score-needs-newer-version
+
+Code `SCORE_NEEDS_NEWER_VERSION`. A newer minor version created the score, and the request names an older one. The
+checks component never leaves out what the older version doesn't know, because the score would then mislead. Send the
+version that `detail` names, or a newer one.
 
 ### digest-mismatch
 
 Code `DIGEST_MISMATCH`. An uploaded archive doesn't match its `Repr-Digest` header, or the digest (the hash that names
-its exact content) that the score's request declared for it. The archive may have been cut short on the way. Send it
-again.
+its exact content) that the score's request declared for it. The archive may have been cut short on the way. The score
+stays PENDING, so send the archive again before the score's `archives_due_at`.
 
 ### archive-refused
 
 Code `ARCHIVE_REFUSED`. An archive holds an entry that the sandbox API's rules for an archive refuse. Examples are a
-path that leaves the archive's root, a device, or a setuid file. The checks component checks every entry before it keeps
-any, so nothing was kept.
+path that leaves the archive's root, a device, or a setuid file. An archive also gets this code when it goes over the
+configured bounds once unpacked: its size, or its number of entries. Check files hold at most 100,000 entries, the
+sandbox API's limit for read-only files.
+
+The checks component checks every entry before it keeps any, so nothing was kept. The score fails at once, with the
+reason ARCHIVE_REFUSED, because no other archive can match the digest that its request declared. Ask for a new score,
+with an archive that the rules take. `detail` never quotes a path or a name from the archive, because the archive's
+author chose them.
 
 ## 401: the key
 
@@ -107,8 +120,9 @@ Code `SCORING_METHOD_UNKNOWN`. No installed scoring method has the request's nam
 ### host-not-allowed
 
 Code `HOST_NOT_ALLOWED`. The score's allowlist (the hosts that a check may reach) names a host that a check may not
-reach. That's the host machine, a loopback address (the machine's own), a link-local or private address, or a host
-outside the operator's configured ceiling. `field` names the rule.
+reach. That's the host machine, a loopback address (the machine's own), a link-local, private, multicast or unspecified
+address, or a name made only of digits. It's also any host that no entry of the operator's configured ceiling names
+exactly. Without a ceiling, no host is allowed. `field` names the rule.
 
 ### archive-not-declared
 
@@ -118,9 +132,22 @@ Code `ARCHIVE_NOT_DECLARED`. The score's request declared no such archive, so th
 
 ### rate-limited
 
-Code `RATE_LIMITED`. The caller sends requests too fast. A request with a working key counts only against that key.
-Requests without a working key share one limit of their own, so a key guesser can't slow a client. Try again after the
-seconds that the `Retry-After` header gives.
+Code `RATE_LIMITED`. The caller sends requests too fast, or has more than 16 waits for a score open at once. A request
+with a working key counts only against that key. Requests without a working key share one limit of their own, so a key
+guesser can't slow a client. Try again after the seconds that the `Retry-After` header gives.
+
+### quota-exceeded
+
+Code `QUOTA_EXCEEDED`. The client has reached a configured quota: its number of unfinished scores, or the bytes in their
+archives. A score's archives are deleted when the score ends. So try again after a score has ended, or after the seconds
+that the `Retry-After` header gives.
+
+## 503: the store is full
+
+### store-full
+
+Code `STORE_FULL`. The checks component's store for archives is full, for every client. Try again after the seconds that
+the `Retry-After` header gives.
 
 ## 500: the checks component
 
