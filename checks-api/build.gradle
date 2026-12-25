@@ -94,9 +94,9 @@ def unsafePatternsIn
 unsafePatternsIn = { node ->
     if (node instanceof Map) {
         node.collectMany { key, value ->
-            def unsafeHere = key == 'pattern' && value instanceof String &&
+            def isUnsafePattern = key == 'pattern' && value instanceof String &&
                     (value.contains('*/') || value.contains('/*'))
-            (unsafeHere ? [value] : []) + unsafePatternsIn(value)
+            (isUnsafePattern ? [value] : []) + unsafePatternsIn(value)
         }
     } else if (node instanceof List) {
         node.collectMany { unsafePatternsIn(it) }
@@ -104,17 +104,22 @@ unsafePatternsIn = { node ->
         []
     }
 }
-def patternSamples = file("$projectDir/src/test/resources/unsafe-pattern-samples.yaml")
+def patternSamples = file("$projectDir/build-check-samples/unsafe-patterns.yaml")
 def checkPatterns = tasks.register('checkPatterns') {
     inputs.files(spec, patternSamples)
     doLast {
-        def missed = new Yaml().load(patternSamples.text).findAll { sampleName, sample -> !unsafePatternsIn(sample) }
-        if (missed) {
-            throw new GradleException("checkPatterns misses these samples of an unsafe pattern: ${missed.keySet()}")
+        def samples = new Yaml().load(patternSamples.text)
+        if (!(samples instanceof Map) || samples.isEmpty()) {
+            throw new GradleException("$patternSamples holds no samples, so checkPatterns would prove nothing")
         }
-        def unsafe = unsafePatternsIn(new Yaml().load(spec.text))
-        if (unsafe) {
-            throw new GradleException("These patterns hold */ or /*, which the generator rewrites: $unsafe")
+        def missedSamples = samples.findAll { sampleName, sample -> !unsafePatternsIn(sample) }
+        if (missedSamples) {
+            throw new GradleException(
+                    "checkPatterns misses these samples of an unsafe pattern: ${missedSamples.keySet()}")
+        }
+        def unsafePatterns = unsafePatternsIn(new Yaml().load(spec.text))
+        if (unsafePatterns) {
+            throw new GradleException("These patterns hold */ or /*, which the generator rewrites: $unsafePatterns")
         }
     }
 }

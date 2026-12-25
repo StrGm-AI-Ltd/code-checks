@@ -18,7 +18,7 @@ import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
  * A client reads a response that has gained a property, or an enum value, in a minor version: the document's evolution
  * rule.
  */
-class UnknownPropertyTest {
+class ResponseEvolutionTest {
 
     private static final String PROBLEM_JSON_FROM_A_LATER_VERSION = """
             {
@@ -32,10 +32,10 @@ class UnknownPropertyTest {
 
     private static final String PROBLEM_JSON_WITH_A_CODE_FROM_A_LATER_VERSION = """
             {
-              "type": "tag:strgm-ai.com,2026:code-checks:problem:score-not-found",
-              "title": "No score has this id",
-              "status": 404,
-              "code": "SCORE_NOT_FOUND"
+              "type": "tag:strgm-ai.com,2026:code-checks:problem:code-from-a-later-version",
+              "title": "A problem that no version of this API will add",
+              "status": 400,
+              "code": "CODE_FROM_A_LATER_VERSION"
             }
             """;
 

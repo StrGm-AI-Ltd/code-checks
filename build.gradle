@@ -4,6 +4,8 @@ import org.springframework.boot.gradle.plugin.SpringBootPlugin
 // on this repository's own files, but the fixed versions cost nothing (dealer-deck#186).
 buildscript {
     dependencies {
+        // checkPatterns in checks-api reads the OpenAPI document with SnakeYAML
+        classpath 'org.yaml:snakeyaml:2.6'
         classpath(platform('com.fasterxml.jackson:jackson-bom:2.22.3'))
         constraints {
             classpath('com.google.guava:guava:33.7.2-jre')
@@ -25,14 +27,25 @@ def constraintsCheckedFor = [
         'org.openapitools:openapi-generator-gradle-plugin'  : '7.27.0',
         'org.springframework.boot:spring-boot-gradle-plugin': '4.1.3',
 ]
+def foundPlugins = [] as Set
 buildscript.configurations.classpath.resolvedConfiguration.resolvedArtifacts.each { artifact ->
-    def module = artifact.moduleVersion.id
-    def checkedVersion = constraintsCheckedFor["${module.group}:${module.name}"]
-    if (checkedVersion != null && module.version != checkedVersion) {
-        throw new GradleException("${module.group}:${module.name} changed from $checkedVersion to ${module.version}. " +
-                'Remove each buildscript constraint that the new version no longer needs, then update this check ' +
-                '(dealer-deck#186)')
+    def moduleVersion = artifact.moduleVersion.id
+    def pluginName = "${moduleVersion.group}:${moduleVersion.name}"
+    def checkedVersion = constraintsCheckedFor[pluginName]
+    if (checkedVersion != null) {
+        foundPlugins << pluginName
+        if (moduleVersion.version != checkedVersion) {
+            throw new GradleException("$pluginName changed from $checkedVersion to ${moduleVersion.version}. " +
+                    'Remove each buildscript constraint that the new version no longer needs, then update this check ' +
+                    '(dealer-deck#186)')
+        }
     }
+}
+// A plugin that this check can't find would make it compare nothing, so it fails closed
+def missingPlugins = constraintsCheckedFor.keySet() - foundPlugins
+if (missingPlugins) {
+    throw new GradleException("The check on the buildscript constraints can't find $missingPlugins on the root " +
+            "project's classpath. Update constraintsCheckedFor where a plugin moved or was renamed")
 }
 
 allprojects {
