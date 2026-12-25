@@ -1,6 +1,6 @@
 # The checks API's problems
 
-Every error that the checks API returns has the same body: RFC 9457's problem details. The service serves this page
+Every error that the checks API returns has the same body: RFC 9457's problem details. The checks component serves this
 at `/docs/problems.md`, so it matches the version that runs, and it works without the internet.
 
 - `type` names the problem with a tag URI that never changes, such as
@@ -10,7 +10,7 @@ at `/docs/problems.md`, so it matches the version that runs, and it works withou
   check's output or a file's content.
 - `field` names the field, parameter or header that the request got wrong, when one is to blame.
 
-A new code may arrive in a minor version. The service sends it only to a client that names that version in its
+A new code may arrive in a minor version. The checks component sends it only to a client that names that version in its
 `Checks-Version` header. A client that still meets a code that it doesn't know treats it by its HTTP status.
 
 ## 400: the request is wrong
@@ -25,10 +25,10 @@ Code `INVALID_REQUEST`. The request breaks one of the document's rules:
 
 Fix the request before sending it again.
 
-### version-unsupported
+### unsupported-version
 
-Code `VERSION_UNSUPPORTED`. The service doesn't support the minor version that the request's `Checks-Version` header
-names. `supported_versions` lists the ones that it does. Send a version from that list, or use a newer service.
+Code `UNSUPPORTED_VERSION`. The checks component doesn't support the minor version that the request's `Checks-Version`
+header names. `supported_versions` lists the ones that it does. Send a version from that list, or use a newer service.
 
 ## 401: the key
 
@@ -62,20 +62,20 @@ Code `UNSUPPORTED_MEDIA_TYPE`. The body's media type isn't the one that the oper
 
 ### payload-too-large
 
-Code `PAYLOAD_TOO_LARGE`. The body is larger than the service's configured limit for the operation. The
-`limit_bytes` field gives the limit, in bytes.
+Code `PAYLOAD_TOO_LARGE`. The body is larger than the checks component's configured limit for the operation.
+The `max_body_bytes` field gives the limit, in bytes.
 
 ## 429: too many
 
 ### rate-limited
 
-Code `RATE_LIMITED`. The caller sends requests too fast. A request with a missing or wrong key counts against its
-address, so the limit also slows anyone who guesses keys. Try again after the seconds that the `Retry-After` header
-gives.
+Code `RATE_LIMITED`. The caller sends requests too fast. A request with a working key counts only against that key.
+Requests without a working key share one limit of their own, so a key guesser can't slow a client. Try again after the
+seconds that the `Retry-After` header gives.
 
-## 500: the service
+## 500: the checks component
 
 ### internal-error
 
-Code `INTERNAL_ERROR`. Something failed that the service didn't expect. The service logs the cause, and the response
+Code `INTERNAL_ERROR`. Something failed that the checks component didn't expect. It logs the cause, and the response
 leaks none of its details.

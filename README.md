@@ -14,21 +14,23 @@ new sandbox, through the sandbox API. Each client has a client key of its own, a
 The document now holds the rules that every operation follows: keys, isolation, versions, evolution and errors. Its
 operations come in the next pull requests, as [the plan][plan] splits them.
 
-A client key is `cck_` and 43 base64url characters. The service's configuration holds only each key's SHA-256 hash.
-To make a key and its hash:
+A client key is `cck_` and 43 base64url characters. The checks component's configuration holds only each key's SHA-256
+hash. To make a key and its hash:
 
 ```sh
 key="cck_$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
 printf '%s' "$key" | shasum -a 256 | cut -d ' ' -f 1
 ```
 
-Give the key to the client, and put the hash in the service's configuration.
+Give the key to the client, and put the hash, 64 lowercase hex digits, in the checks component's configuration. A
+client holds at most two keys, so that it can rotate them. The configuration's own key comes with the checks component
+itself.
 
 `./gradlew build` validates the document, and generates and compiles the Spring server and client interfaces from it.
 
 A response may gain properties in a minor version. So a client's JSON mapper must accept properties that it doesn't
 know. Jackson 3's mappers, Spring's included, accept them by default. Jackson 2's `ObjectMapper` refuses them, so a
-Jackson 2 client turns its `FAIL_ON_UNKNOWN_PROPERTIES` off. `UnknownPropertyTest` reads a problem with an unknown
+Jackson 2 client turns its `FAIL_ON_UNKNOWN_PROPERTIES` off. `ResponseEvolutionTest` reads a problem with an unknown
 property, and one with an unknown code, through Spring's converter.
 
 The `checks-api` jar holds the document, the problems page and the generated code, at the contract's version. The

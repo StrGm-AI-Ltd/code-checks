@@ -19,12 +19,15 @@ info:
 
 
     **Clients and keys.** Each client, such as ACE's core or a coding factory, has a client key of its own. Every
-    request needs one, and no sandbox holds one. A key is `cck_` and 43 base64url characters: 256 random bits, with
-    a prefix that lets a secret scanner find a leaked key. The service's configuration holds each client's name and
-    the SHA-256 hashes of its keys, never a key. A client may hold two keys during a rotation. The service refuses
-    to start if a client has no hash, a hash is malformed, or two clients share one. Removing a hash ends its key at
-    the next restart. A score records its client by the configured name, never by a key. A client reads, uploads to,
-    lists and cancels only its own scores. Another client's score answers 404, before anything changes.
+    operation needs one, and no sandbox holds one. The document, the problems page and the health check need none. A
+    key is `cck_` and 43 base64url characters: 256 random bits, with a prefix that lets a secret scanner find a
+    leaked key. The checks component's configuration holds each client's name and the SHA-256 hashes of its keys,
+    never a key. A hash is 64 lowercase hex digits, and a client holds at most two, so that it can rotate its key.
+    The checks component refuses to start if a client has no hash, a hash is malformed, or two clients share one.
+    Removing a hash ends its key at the next restart. A client's configured name is its id, and it never changes. So
+    a renamed client is a new client, without its old scores. A score records its client by that name, never by a
+    key. A client reads, uploads to, lists and cancels only its own scores. Another client's score answers 404,
+    before anything changes.
 
 
     **Isolation.** Each check runs in a new sandbox, through the sandbox API, with the checks component's own
@@ -34,11 +37,12 @@ info:
 
 
     **What isolation stops, and what it doesn't.** No agent holds a client key. So during its run, an agent never
-    reaches the checks component or the check files. During a check, the workspace's code runs beside the check
-    files, which sit read-only beside the workspace. That code can read them and print them into its output. It can
-    send them to a host on the score's allowlist, and it can set its own exit code. It can't change them, and it
-    never sees a golden result: a comparison runs in a second sandbox, which never runs the workspace's code. So a
-    client never shows a check's output to an agent.
+    reaches the checks component or the check files. During a check, the workspace's code runs next to the check
+    files, which are read-only. That code can read them and print them into its output. It can send them to a host
+    on the score's allowlist, and it can set its own exit code. It can't change them, and it never sees a golden
+    result. The checks component runs a comparison in a second sandbox, without the workspace's code. The
+    comparison's command must treat the result as data, which the checks component can't enforce. So a client never
+    shows a check's output to an agent.
 
 
     **Feedback.** A score's feedback is for the user who started the run, who then adjusts the next run's
@@ -49,18 +53,19 @@ info:
 
 
     **Versions.** Each request names, in its `Checks-Version` header, the minor version that its client was built
-    for, such as `1.0`. The service answers in that version, and sends no enum value or property that a newer
-    version added. A version that the service doesn't support gets a 400 that lists the supported ones.
+    for, such as `1.0`. The checks component answers in that version, and sends no enum value or property that a
+    newer version added. A version that the checks component doesn't support gets a 400 that lists the supported
+    ones.
 
 
-    **Evolution.** The service refuses a request field that it doesn't know, with a 400 that names the field. It
-    refuses a value that it doesn't know in a request's enum in the same way. So a client that sends a newer kind of
-    check gets either that kind or an error. A request schema is closed. When a response returns what a request
-    sent, it uses an open schema of its own. A response may gain properties in a minor version, and a client ignores
-    a property that it doesn't know. So a client's JSON mapper accepts unknown properties.
+    **Evolution.** The checks component refuses a request field that it doesn't know, with a 400 that names the
+    field. It refuses a value that it doesn't know in a request's enum in the same way. So a client that sends a
+    newer kind of check gets either that kind or an error. A request schema is closed. When a response returns what
+    a request sent, it uses an open schema of its own. A response may gain properties in a minor version, and a
+    client ignores a property that it doesn't know. So a client's JSON mapper accepts unknown properties.
 
 
-    Every error has RFC 9457's problem details. The service serves the page that explains each problem at
+    Every error has RFC 9457's problem details. The checks component serves the page that explains each problem at
     `/docs/problems.md`.
 servers:
   - url: http://localhost:8092
@@ -79,6 +84,14 @@ components:
       type: http
       scheme: bearer
       description: A client key, `cck_` and 43 base64url characters. It works for that client's scores only
+  parameters:
+    ChecksVersion:
+      name: Checks-Version
+      in: header
+      required: true
+      description: The minor version that the client was built for. The checks component answers in that version
+      schema:
+        $ref: '#/components/schemas/ChecksVersion'
   headers:
     RetryAfter:
       description: How many seconds to wait before trying again
@@ -93,14 +106,20 @@ components:
         type: string
       example: Bearer
   schemas:
+    ChecksVersion:
+      type: string
+      description: A minor version of this API, written as its major and minor numbers
+      pattern: '^[0-9]+[.][0-9]+$'
+      maxLength: 11
+      example: '1.0'
     ProblemCode:
       type: string
       description: >-
-        What went wrong, for a program to act on. It may gain values in a minor version, which the service sends only
-        to a client that names that version
+        What went wrong, for a program to act on. It may gain values in a minor version, which the checks component
+        sends only to a client that names that version
       enum:
         - INVALID_REQUEST
-        - VERSION_UNSUPPORTED
+        - UNSUPPORTED_VERSION
         - UNAUTHORIZED
         - NOT_FOUND
         - METHOD_NOT_ALLOWED
@@ -131,7 +150,7 @@ components:
           type: string
           nullable: true
           description: What went wrong this time. It never holds a check's output or a file's content
-          example: The service doesn't know this field
+          example: The checks component doesn't know this field
         code:
           $ref: '#/components/schemas/ProblemCode'
         field:
@@ -141,13 +160,12 @@ components:
           example: checks[0].retry_count
         supported_versions:
           type: array
-          description: The minor versions that the service supports. Set only with VERSION_UNSUPPORTED
+          description: The minor versions that the checks component supports. Set only with UNSUPPORTED_VERSION
           nullable: true
           items:
-            type: string
-            pattern: '^[0-9]+[.][0-9]+$'
+            $ref: '#/components/schemas/ChecksVersion'
           example: ['1.0']
-        limit_bytes:
+        max_body_bytes:
           type: integer
           format: int64
           description: The largest body that the operation takes, in bytes. Set only with PAYLOAD_TOO_LARGE
@@ -158,8 +176,8 @@ components:
       description: >-
         The request isn't valid. INVALID_REQUEST: a field breaks the document's rules, or is unknown, or an enum's value
         is unknown. The same code covers a body that can't be read, a parameter of the wrong type, and a missing
-        parameter or header. VERSION_UNSUPPORTED: the service doesn't support the version that the Checks-Version
-        header names.
+        parameter or header. UNSUPPORTED_VERSION: the checks component doesn't support the version that the
+        Checks-Version header names.
       content:
         application/problem+json:
           schema:
@@ -167,8 +185,8 @@ components:
           examples:
             unknownField:
               $ref: '#/components/examples/UnknownFieldProblem'
-            versionUnsupported:
-              $ref: '#/components/examples/VersionUnsupportedProblem'
+            unsupportedVersion:
+              $ref: '#/components/examples/UnsupportedVersionProblem'
     Unauthorized:
       description: The request has no key, or a key that doesn't work
       headers:
@@ -212,7 +230,9 @@ components:
             code: UNSUPPORTED_MEDIA_TYPE
             field: Content-Type
     PayloadTooLarge:
-      description: The body is larger than the service's configured limit for the operation, which limit_bytes gives
+      description: >-
+        The body is larger than the checks component's configured limit for the operation, which max_body_bytes
+        gives
       content:
         application/problem+json:
           schema:
@@ -224,11 +244,11 @@ components:
             detail: This service takes archives of at most 2 GiB
             code: PAYLOAD_TOO_LARGE
             field: null
-            limit_bytes: 2147483648
+            max_body_bytes: 2147483648
     TooManyRequests:
       description: >-
-        The caller sends requests too fast (RATE_LIMITED). A request with a missing or wrong key counts against its
-        address, so the limit also slows anyone who guesses keys
+        The caller sends requests too fast (RATE_LIMITED). A request with a working key counts only against that key.
+        Requests without a working key share one limit of their own, so a key guesser can't slow a client
       headers:
         Retry-After:
           $ref: '#/components/headers/RetryAfter'
@@ -244,7 +264,8 @@ components:
             code: RATE_LIMITED
             field: null
     InternalError:
-      description: An unexpected failure. The service logs its cause, and the response leaks none of its details
+      description: >-
+        An unexpected failure. The checks component logs its cause, and the response leaks none of its details
       content:
         application/problem+json:
           schema:
@@ -258,21 +279,21 @@ components:
             field: null
   examples:
     UnknownFieldProblem:
-      summary: A request with a field that the service doesn't know
+      summary: A request with a field that the checks component doesn't know
       value:
         type: tag:strgm-ai.com,2026:code-checks:problem:invalid-request
         title: The request isn't valid
         status: 400
-        detail: The service doesn't know this field
+        detail: The checks component doesn't know this field
         code: INVALID_REQUEST
         field: checks[0].retry_count
-    VersionUnsupportedProblem:
-      summary: A request that names a version which the service doesn't support
+    UnsupportedVersionProblem:
+      summary: A request that names a version that the checks component doesn't support
       value:
-        type: tag:strgm-ai.com,2026:code-checks:problem:version-unsupported
-        title: The service doesn't support this version
+        type: tag:strgm-ai.com,2026:code-checks:problem:unsupported-version
+        title: This version isn't supported
         status: 400
-        detail: This service supports version 1.0
-        code: VERSION_UNSUPPORTED
+        detail: This checks component supports version 1.0
+        code: UNSUPPORTED_VERSION
         field: Checks-Version
         supported_versions: ['1.0']
