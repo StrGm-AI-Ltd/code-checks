@@ -13,8 +13,9 @@ info:
     **An example.** An agent finishes a Java task. ACE asks for a score of its final workspace, with three checks:
     "it builds" (10 points), "the unit tests pass" (30) and "the held-out tests pass" (60). The held-out tests are
     check files: files that the agent never saw during its run. The build and the unit tests pass, and two held-out
-    tests fail. So, with the points-fraction scoring method, the score's total is 40%, with each check's outcome and
-    the end of its output.
+    tests fail. So, with the points-fraction scoring method, the score's total is 40%. For the failed check, the
+    score says what it verifies, gives its author's message for a failure, and says how it failed. The tests' names
+    and values stay out, because the author chose SUMMARY for that check.
 
 
     **Clients and keys.** Each client, such as ACE's core or a coding factory, has a client key of its own. Every
@@ -38,6 +39,13 @@ info:
     send them to a host on the score's allowlist, and it can set its own exit code. It can't change them, and it
     never sees a golden result: a comparison runs in a second sandbox, which never runs the workspace's code. So a
     client never shows a check's output to an agent.
+
+
+    **Feedback.** A score's feedback is for the user who started the run, who then adjusts the next run's
+    parameters. A client never shows it to an agent. Each check says what it verifies, and gives its author's
+    message for a failure. A failed check's outcome says how it failed. Each check's author decides how much more
+    the score shows: FULL includes the check's output, and SUMMARY, the default, withholds it. Without the held-out
+    tests' names and values, the user can't fit the agent to them.
 
 
     **Versions.** Each request names, in its `Checks-Version` header, the minor version that its client was built
