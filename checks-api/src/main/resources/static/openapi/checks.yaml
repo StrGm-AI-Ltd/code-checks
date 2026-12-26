@@ -20,20 +20,46 @@ info:
 
     **Clients and keys.** Each client, such as ACE's core or a coding factory, has a client key of its own. Every
     operation needs one, and no sandbox holds one. The document, the problems page and the health check need none. A
-    key is `cck_` and 43 base64url characters: 256 random bits, with a prefix that lets a secret scanner find a
-    leaked key. The checks component's configuration holds each client's name and the SHA-256 hashes of its keys,
-    never a key. A hash is 64 lowercase hex digits, and a client holds at most two, so that it can rotate its key.
-    The checks component refuses to start if a client has no hash, a hash is malformed, or two clients share one.
+    client never gives its key to a sandbox, and any process that can read a client's key acts as that client. A key
+    is `cck_` and 43 base64url characters: 256 random bits, with a prefix that lets a secret scanner find a leaked
+    key. The checks component's configuration holds each client's name and the SHA-256 hashes of its keys, never a
+    key. A hash is 64 lowercase hex digits, and a client holds at most two, so that it can rotate its key. The
+    checks component refuses to start if a client has no hash, a hash is malformed, or two clients share one.
     Removing a hash ends its key at the next restart. A client's configured name is its id, and it never changes. So
     a renamed client is a new client, without its old scores. A score records its client by that name, never by a
     key. A client reads, uploads to, lists and cancels only its own scores. Another client's score answers 404,
     before anything changes.
 
 
-    **Isolation.** Each check runs in a new sandbox, through the sandbox API, with the checks component's own
-    service key for that API. A check's sandbox starts from the check's image, pinned by its digest: the SHA-256
-    hash that names the image's exact content. Its network is closed, unless the score's allowlist (the hosts that a
-    check may reach) names some. The allowlist never names the host machine.
+    **Isolation.** Each check runs in a new sandbox, through the sandbox API 1.2, with the checks component's own
+    service key for that API. The checks component puts none of its keys in a check's sandbox. A client puts no
+    credential in a check's command, check files or final workspace, because anything there can come back in the
+    output. A check's sandbox starts from the check's image, pinned by its digest: the SHA-256 hash that names the
+    image's exact content. The image's registry must be within the operator's configured ceiling of registries. The
+    final workspace is at `/workspace`. A check that asks for the check files gets them at `/read-only`, placed
+    before any command, where no process in the sandbox can change them. A check that doesn't ask gets none. Its
+    network is closed, unless the score's allowlist (the hosts that a check may reach) names some. The allowlist
+    names hosts only, within the operator's configured ceiling. Without a ceiling, no check reaches any host. A
+    malformed entry in the ceiling stops the checks component from starting. A rule's host is within the ceiling
+    only when an entry names it exactly. A rule never names the host machine or a loopback address (the machine's
+    own). It never names a link-local, private, multicast or unspecified address, or a name made only of digits. The
+    sandbox API resolves each name and checks each connection, so this promise also needs the sandbox service to
+    refuse private addresses.
+
+
+    **Running checks.** A score runs at most a configured number of checks at once. A client runs at most a
+    configured number of scores at once. A score that has its archives but no room waits PENDING, in the order that
+    scores became ready. After a configured time without room, it fails with NO_CAPACITY. While the sandbox API
+    answers 503, a check waits for its sandbox, in the order that checks asked. After a configured time, the check
+    is NOT_ATTEMPTED, with NO_CAPACITY. A command's time limit starts when its command starts. The checks component
+    removes a check's sandbox once its outcome is recorded, and tries again until that succeeds. At startup, it
+    removes every sandbox of its own that isn't removed yet, which needs one checks component per service key. Then
+    it runs each RUNNING score's unfinished checks again, and an outcome already recorded stays. It also restarts
+    each PENDING score's deadline for its archives, and ends a removed client's unfinished scores as CANCELED. Each
+    time that it starts a check's sandbox, it checks the allowlist against the current ceiling. A rule now outside
+    the ceiling makes the check NOT_ATTEMPTED, with SANDBOX_FAILURE. A score's scoring method is pinned by its
+    digest when the score is created. A score's archives are deleted when the score ends, and only their digests
+    stay.
 
 
     **What isolation stops, and what it doesn't.** No agent holds a client key. So during its run, an agent never
@@ -55,7 +81,8 @@ info:
     **Versions.** Each request names, in its `Checks-Version` header, the minor version that its client was built
     for, such as `1.0`. The checks component answers in that version, and sends no enum value or property that a
     newer version added. A version that the checks component doesn't support gets a 400 that lists the supported
-    ones.
+    ones. A score records the minor version that created it. A request for that score under an older version gets
+    SCORE_NEEDS_NEWER_VERSION, never a score with parts left out.
 
 
     **Evolution.** The checks component refuses a request field that it doesn't know, with a 400 that names the
@@ -77,7 +104,225 @@ tags:
     description: Scoring a final workspace against a task's checks
   - name: Scoring methods
     description: The rules that turn check outcomes into a score
-paths: {}
+paths:
+  /scores:
+    post:
+      tags: [Scores]
+      operationId: createScore
+      summary: Ask for a score
+      description: >-
+        Asks for a score of a final workspace against a task's checks, with one scoring method. The score is PENDING
+        until each archive that the request declares has arrived. The final workspace is always one of them, and the
+        check files and the golden results are others when the task has them. The archives must arrive by the score's
+        archives_due_at: the configured time, 10 minutes by default. An archive arrives only through an upload to this
+        score. A request repeated with the same idempotency key gets the first response again. The 409 means
+        IDEMPOTENCY_KEY_IN_USE. The 422 means IDEMPOTENCY_KEY_REUSED, SCORING_METHOD_UNKNOWN or HOST_NOT_ALLOWED. The
+        429 means RATE_LIMITED or QUOTA_EXCEEDED. The 503 means STORE_FULL.
+      parameters:
+        - $ref: '#/components/parameters/ChecksVersion'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScoreRequest'
+            examples:
+              javaTask:
+                $ref: '#/components/examples/JavaTaskScoreRequest'
+      responses:
+        '201':
+          description: The score is PENDING, until its archives arrive
+          headers:
+            Location:
+              $ref: '#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Score'
+              examples:
+                pending:
+                  $ref: '#/components/examples/PendingScore'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    get:
+      tags: [Scores]
+      operationId: listScores
+      summary: The calling client's scores for one correlation id
+      description: >-
+        Lists the calling client's scores for one correlation id, newest first, so a client finds its scores again after
+        a restart. No score for the id is a 200 with an empty list. Scores of other clients never appear.
+      parameters:
+        - $ref: '#/components/parameters/ChecksVersion'
+        - $ref: '#/components/parameters/CorrelationIdQuery'
+      responses:
+        '200':
+          description: The scores, as summaries
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScoreList'
+              examples:
+                one:
+                  $ref: '#/components/examples/ScoreListWithOne'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /scores/{score_id}:
+    parameters:
+      - $ref: '#/components/parameters/ScoreId'
+    get:
+      tags: [Scores]
+      operationId: getScore
+      summary: A score, with each check's outcome
+      description: >-
+        With max_wait_seconds, the answer comes when the score ends, or when the wait is over. A client's read timeout
+        must be longer than its wait, and a client has at most 16 waits open at once. Another client's score answers
+        404. The checks component keeps a score for its configured retention after the score ends, 30 days by default,
+        for the work in progress. A client that needs a score for good copies it once it has ended, because an ended
+        score never changes. The 400 means INVALID_REQUEST, UNSUPPORTED_VERSION or SCORE_NEEDS_NEWER_VERSION. The 429
+        means RATE_LIMITED, which also covers a wait over the limit.
+      parameters:
+        - $ref: '#/components/parameters/ChecksVersion'
+        - $ref: '#/components/parameters/MaxWaitSeconds'
+      responses:
+        '200':
+          description: The score
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Score'
+              examples:
+                computed:
+                  $ref: '#/components/examples/ComputedScore'
+                canceled:
+                  $ref: '#/components/examples/CanceledScore'
+                inputsNotReceived:
+                  $ref: '#/components/examples/InputsNotReceivedScore'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/ScoreNotFound'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /scores/{score_id}/archives/{archive_kind}:
+    parameters:
+      - $ref: '#/components/parameters/ScoreId'
+      - $ref: '#/components/parameters/ArchiveKindPath'
+    put:
+      tags: [Scores]
+      operationId: uploadArchive
+      summary: Upload one of the score's archives
+      description: >-
+        The body is a gzip-compressed tar archive. It must match the digest that the score's request declared for that
+        kind of archive. The checks component checks every entry while it unpacks the archive. Each entry must follow
+        the sandbox API's rules for an archive, within the configured unpacked size and number of entries. Check files
+        also stay within the read-only files' 100,000 entries. A DIGEST_MISMATCH keeps the score PENDING, so the client
+        may send the archive again. A refused archive fails the score at once, with ARCHIVE_REFUSED, because no other
+        archive can match its digest. A repeat with an archive that the score already has succeeds, and changes nothing.
+        An upload after the score's archives_due_at gets SCORE_NOT_PENDING. Another client's score answers 404, before
+        the checks component reads the body. The 400 means INVALID_REQUEST, DIGEST_MISMATCH or ARCHIVE_REFUSED. The 409
+        means SCORE_NOT_PENDING. The 422 means ARCHIVE_NOT_DECLARED. The 429 means RATE_LIMITED or QUOTA_EXCEEDED. The
+        503 means STORE_FULL.
+      parameters:
+        - $ref: '#/components/parameters/ChecksVersion'
+        - $ref: '#/components/parameters/ReprDigest'
+      requestBody:
+        required: true
+        content:
+          application/gzip:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '204':
+          description: The checks component has the archive
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/ScoreNotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /scores/{score_id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/ScoreId'
+    post:
+      tags: [Scores]
+      operationId: cancelScore
+      summary: Cancel a score
+      description: >-
+        A PENDING or RUNNING score ends CANCELED. Its running checks stop, and each check without an outcome ends
+        NOT_ATTEMPTED, with the reason CANCELED. A score that has already ended stays as it ended, and the request
+        succeeds too. Another client's score answers 404.
+      parameters:
+        - $ref: '#/components/parameters/ChecksVersion'
+      responses:
+        '200':
+          description: The score, as it is after the cancel
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Score'
+              examples:
+                canceled:
+                  $ref: '#/components/examples/CanceledScore'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/ScoreNotFound'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
 components:
   securitySchemes:
     clientKey:
@@ -92,7 +337,62 @@ components:
       description: The minor version that the client was built for. The checks component answers in that version
       schema:
         $ref: '#/components/schemas/ChecksVersion'
+    ScoreId:
+      name: score_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/ScoreId'
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: >-
+        A key that the client chooses for this request. It's scoped to the calling key, the method and the path, and
+        the checks component keeps it for 48 hours. A retry with the same key and body gets the first response again,
+        but only if that response created a score. A request that created nothing isn't kept, so its retry runs again.
+        A retry with the other key of a rotation makes a second score, so a client finishes its retries before it
+        retires a key
+      schema:
+        $ref: '#/components/schemas/IdempotencyKey'
+    MaxWaitSeconds:
+      name: max_wait_seconds
+      in: query
+      required: false
+      description: >-
+        The longest time to wait for a score to end before answering. With 0, the answer comes at once. 60 seconds stays
+        below common proxies' idle timeouts
+      schema:
+        type: integer
+        minimum: 0
+        maximum: 60
+        default: 0
+    ArchiveKindPath:
+      name: archive_kind
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/ArchiveKind'
+    CorrelationIdQuery:
+      name: correlation_id
+      in: query
+      required: true
+      description: The client's own id for what it scores
+      schema:
+        $ref: '#/components/schemas/CorrelationId'
+    ReprDigest:
+      name: Repr-Digest
+      in: header
+      required: true
+      description: The archive's SHA-256 digest, as RFC 9530 writes it, with exactly one member
+      schema:
+        $ref: '#/components/schemas/ReprDigest'
   headers:
+    Location:
+      description: The address of the score that the request created
+      schema:
+        type: string
+        format: uri
     RetryAfter:
       description: How many seconds to wait before trying again
       required: true
@@ -106,6 +406,551 @@ components:
         type: string
       example: Bearer
   schemas:
+    ScoreId:
+      type: string
+      format: uuid
+      description: A score's id, a UUID version 7, which never changes
+      example: 01a29f3c-7b21-7c4e-9d10-3e5f7a9b1c2d
+    CorrelationId:
+      type: string
+      description: >-
+        The client's own id for what it scores, such as ACE's run id. Several scores may share one. Its characters are
+        safe in a URL's query, and 200 leave room for a UUID and a purpose
+      pattern: '^[A-Za-z0-9._:-]{1,200}$'
+      example: run-01a29e11-f3c0-7d2a-8b1e-5c4d3a2b1f00
+    IdempotencyKey:
+      type: string
+      description: >-
+        A key that makes a request safe to retry. Its characters are those of a correlation id, so a log holds it safely
+      pattern: '^[A-Za-z0-9._:-]{1,200}$'
+      example: score-run-01a29e11-f3c0-7d2a-8b1e-5c4d3a2b1f00-1
+    ClientName:
+      type: string
+      description: A client's configured name, which is its id and never changes
+      pattern: '^[a-z][a-z0-9-]{0,62}$'
+      example: ace-core
+    ReprDigest:
+      type: string
+      description: A SHA-256 digest in RFC 9530's form, with the digest in base64, and no other member
+      pattern: '^sha-256=:[A-Za-z0-9+/]{43}=:$'
+      example: 'sha-256=:X48E9qOokqqrvdts8nOJRJN3OWDUoyWxBf7kbu9DBPE=:'
+    Sha256Digest:
+      type: string
+      description: >-
+        A SHA-256 digest in hex, written as OCI writes one. An archive's digest here is the same digest as its upload's
+        Repr-Digest, which writes it in base64
+      pattern: '^sha256:[0-9a-f]{64}$'
+      example: sha256:5f8a3c1e9b7d2f4a6c8e0b1d3f5a7c9e2b4d6f8a0c1e3b5d7f9a1c3e5b7d9f0a
+    NullableSha256Digest:
+      type: string
+      nullable: true
+      description: A Sha256Digest, or null
+      pattern: '^sha256:[0-9a-f]{64}$'
+      example: sha256:5f8a3c1e9b7d2f4a6c8e0b1d3f5a7c9e2b4d6f8a0c1e3b5d7f9a1c3e5b7d9f0a
+    ImageReference:
+      type: string
+      description: >-
+        An image's name, pinned by its digest, as the OCI distribution specification writes a reference. It can't start
+        with a dash, and its registry must be within the operator's configured ceiling of registries
+      pattern: '^[a-z0-9]+([._-][a-z0-9]+)*(:[0-9]+)?([/][a-z0-9]+([._-][a-z0-9]+)*)*@sha256:[0-9a-f]{64}$'
+      maxLength: 512
+      example: ghcr.io/strgm-ai/jdk21@sha256:5f0c2c4d8a1e9b7f3d6a0e2c4b8d1f7a9e3c5b0d2f4a6c8e1b3d5f7a9c0e2b4d
+    CheckId:
+      type: string
+      description: A check's id, from the task, so the same check has the same id in every score. It reads well in logs
+      pattern: '^[a-z0-9][a-z0-9-]{0,62}$'
+      example: held-out-tests
+    CheckName:
+      type: string
+      minLength: 1
+      maxLength: 200
+      example: The held-out tests pass
+    CheckDescription:
+      type: string
+      description: What the check verifies, in the task's own terms. Plain text, never read as Markdown or HTML
+      maxLength: 2000
+    Points:
+      type: integer
+      description: What a check is worth. 1 to 1,000 gives three orders of magnitude between checks
+      minimum: 1
+      maximum: 1000
+      example: 60
+    TimeLimitSeconds:
+      type: integer
+      description: >-
+        How long the check's command may run, from when the command starts. At most the sandbox API's limit for one
+        command
+      minimum: 1
+      maximum: 172800
+      example: 900
+    Argv:
+      type: array
+      description: >-
+        The program and its arguments. They run in the workspace with no shell, unless the program is a shell. Linux
+        takes at most 128 KiB in one argument, and the arguments hold at most 1 MiB in all
+      minItems: 1
+      maxItems: 4096
+      items:
+        type: string
+        maxLength: 131072
+      example: [gradle, test, --offline, -PheldOutTests=/read-only]
+    Host:
+      type: string
+      description: A DNS name with no wildcard, or one IP address. 253 characters is a DNS name's longest form
+      pattern: "^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?([.][A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$\
+        |^[0-9a-fA-F:.]+$"
+      maxLength: 253
+      example: repo.maven.apache.org
+    Port:
+      type: integer
+      minimum: 1
+      maximum: 65535
+      example: 443
+    ScoringMethodName:
+      type: string
+      pattern: '^[a-z][a-z0-9-]{0,62}$'
+      example: points-fraction
+    ScoringMethodVersion:
+      type: string
+      pattern: '^[0-9]+[.][0-9]+[.][0-9]+$'
+      example: 1.0.0
+    CheckKind:
+      type: string
+      description: >-
+        How a check decides. COMMAND runs a command in the check's sandbox, and passes when it exits with code 0. A new
+        kind comes in a minor version
+      enum: [COMMAND]
+    CheckLimitsRequest:
+      type: object
+      additionalProperties: false
+      description: >-
+        The limits that a check asks for, with the sandbox API's bounds. A limit that it leaves out takes the checks
+        component's configured default. The disk follows from the archives' unpacked size
+      properties:
+        cpus:
+          $ref: '#/components/schemas/Cpus'
+        memory_bytes:
+          $ref: '#/components/schemas/MemoryBytes'
+        max_processes:
+          $ref: '#/components/schemas/MaxProcesses'
+    RequestedCheckLimits:
+      type: object
+      description: The limits that a check asked for, as the score keeps them. A response's schema
+      properties:
+        cpus:
+          $ref: '#/components/schemas/Cpus'
+        memory_bytes:
+          $ref: '#/components/schemas/MemoryBytes'
+        max_processes:
+          $ref: '#/components/schemas/MaxProcesses'
+    Cpus:
+      type: number
+      description: How many CPUs the check's sandbox may use, in steps of 0.1
+      minimum: 0.1
+    MemoryBytes:
+      type: integer
+      format: int64
+      description: At least 128 MiB, which a small JVM needs
+      minimum: 134217728
+    MaxProcesses:
+      type: integer
+      description: How many processes the check's sandbox may run at once
+      minimum: 16
+    CheckLimits:
+      type: object
+      nullable: true
+      description: >-
+        The limits that the sandbox API applied to a check's sandbox, with the defaults filled in. Null when no sandbox
+        started
+      required: [cpus, memory_bytes, disk_bytes, max_processes]
+      properties:
+        cpus:
+          type: number
+        memory_bytes:
+          type: integer
+          format: int64
+        disk_bytes:
+          type: integer
+          format: int64
+        max_processes:
+          type: integer
+    CheckRequest:
+      type: object
+      additionalProperties: false
+      description: One of the task's checks, as the client gives it
+      required: [check_id, name, kind, points, time_limit_seconds, image, argv]
+      properties:
+        check_id:
+          $ref: '#/components/schemas/CheckId'
+        name:
+          $ref: '#/components/schemas/CheckName'
+        description:
+          $ref: '#/components/schemas/CheckDescription'
+        kind:
+          $ref: '#/components/schemas/CheckKind'
+        points:
+          $ref: '#/components/schemas/Points'
+        time_limit_seconds:
+          $ref: '#/components/schemas/TimeLimitSeconds'
+        image:
+          $ref: '#/components/schemas/ImageReference'
+        argv:
+          $ref: '#/components/schemas/Argv'
+        check_files:
+          type: boolean
+          default: false
+          description: >-
+            Whether the check gets the check files at `/read-only`. A check that doesn't need them doesn't ask, so its
+            output can't hold them
+        limits:
+          $ref: '#/components/schemas/CheckLimitsRequest'
+    Check:
+      type: object
+      description: A check as the score keeps it. A response's schema, so it may gain properties in a minor version
+      required: [check_id, name, kind, points, time_limit_seconds, image, argv, check_files]
+      properties:
+        check_id:
+          $ref: '#/components/schemas/CheckId'
+        name:
+          $ref: '#/components/schemas/CheckName'
+        description:
+          $ref: '#/components/schemas/CheckDescription'
+        kind:
+          $ref: '#/components/schemas/CheckKind'
+        points:
+          $ref: '#/components/schemas/Points'
+        time_limit_seconds:
+          $ref: '#/components/schemas/TimeLimitSeconds'
+        image:
+          $ref: '#/components/schemas/ImageReference'
+        argv:
+          $ref: '#/components/schemas/Argv'
+        check_files:
+          type: boolean
+        limits:
+          $ref: '#/components/schemas/RequestedCheckLimits'
+    AllowRuleRequest:
+      type: object
+      additionalProperties: false
+      description: >-
+        One host and one port that a check's sandbox may connect to, over TCP. The checks component refuses a rule
+        outside the operator's configured ceiling, with HOST_NOT_ALLOWED. It refuses the host machine and a loopback
+        address (the machine's own) the same way. So it does for a link-local, private, multicast or unspecified
+        address, and a name made only of digits
+      required: [host, port]
+      properties:
+        host:
+          $ref: '#/components/schemas/Host'
+        port:
+          $ref: '#/components/schemas/Port'
+    AllowRule:
+      type: object
+      description: An allowlist rule as the score keeps it. A response's schema
+      required: [host, port]
+      properties:
+        host:
+          $ref: '#/components/schemas/Host'
+        port:
+          $ref: '#/components/schemas/Port'
+    ScoringMethodRequest:
+      type: object
+      additionalProperties: false
+      description: The scoring method that turns the check outcomes into the score, by its name and version
+      required: [name, version]
+      properties:
+        name:
+          $ref: '#/components/schemas/ScoringMethodName'
+        version:
+          $ref: '#/components/schemas/ScoringMethodVersion'
+    PinnedScoringMethod:
+      type: object
+      description: >-
+        The scoring method that the score uses, pinned by the digest of its plugin when the score is created. The total
+        comes from that plugin, or the score fails with INTERNAL_ERROR
+      required: [name, version, content_digest]
+      properties:
+        name:
+          $ref: '#/components/schemas/ScoringMethodName'
+        version:
+          $ref: '#/components/schemas/ScoringMethodVersion'
+        content_digest:
+          $ref: '#/components/schemas/Sha256Digest'
+    ArchiveDigestsRequest:
+      type: object
+      additionalProperties: false
+      description: The digest of each archive that the score takes, by its kind. The final workspace is always one
+      required: [final_workspace]
+      properties:
+        final_workspace:
+          $ref: '#/components/schemas/Sha256Digest'
+        check_files:
+          $ref: '#/components/schemas/Sha256Digest'
+        golden_results:
+          $ref: '#/components/schemas/Sha256Digest'
+    ArchiveDigests:
+      type: object
+      description: The digest of each archive, by its kind. Only the digests stay once the score ends
+      required: [final_workspace]
+      properties:
+        final_workspace:
+          $ref: '#/components/schemas/Sha256Digest'
+        check_files:
+          $ref: '#/components/schemas/NullableSha256Digest'
+        golden_results:
+          $ref: '#/components/schemas/NullableSha256Digest'
+    ScoreRequest:
+      type: object
+      additionalProperties: false
+      description: >-
+        What to score and how. Each check's id is unique in the request, or the checks component refuses the request
+        with INVALID_REQUEST
+      required: [correlation_id, scoring_method, checks, archive_digests]
+      properties:
+        correlation_id:
+          $ref: '#/components/schemas/CorrelationId'
+        scoring_method:
+          $ref: '#/components/schemas/ScoringMethodRequest'
+        checks:
+          type: array
+          description: At most 100 checks, since each one starts a sandbox
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/CheckRequest'
+        archive_digests:
+          $ref: '#/components/schemas/ArchiveDigestsRequest'
+        allowlist:
+          type: array
+          description: The hosts that the checks' sandboxes may reach. Left out or empty, the network is closed
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/AllowRuleRequest'
+    ScoreState:
+      type: string
+      description: >-
+        PENDING until the score's archives arrive and it has room, RUNNING while its checks run, then COMPUTED, FAILED
+        or CANCELED. Every state but PENDING and RUNNING is final, and a score never changes once it has ended
+      enum: [PENDING, RUNNING, COMPUTED, FAILED, CANCELED]
+    ScoreFailureReason:
+      type: string
+      description: >-
+        Why a score FAILED. INPUTS_NOT_RECEIVED: a declared archive didn't arrive by the score's archives_due_at.
+        ARCHIVE_REFUSED: an archive held an entry that the rules refuse, or went over the bounds once unpacked.
+        NO_CAPACITY: the score had its archives, but no room within the configured time. INTERNAL_ERROR: the checks
+        component failed in a way that it logged
+      enum: [INPUTS_NOT_RECEIVED, ARCHIVE_REFUSED, NO_CAPACITY, INTERNAL_ERROR]
+    NullableScoreFailureReason:
+      type: string
+      nullable: true
+      description: A ScoreFailureReason, or null
+      enum: [INPUTS_NOT_RECEIVED, ARCHIVE_REFUSED, NO_CAPACITY, INTERNAL_ERROR, null]
+    ArchiveKind:
+      type: string
+      description: One of a score's archives
+      enum: [FINAL_WORKSPACE, CHECK_FILES, GOLDEN_RESULTS]
+    CheckVerdict:
+      type: string
+      description: >-
+        PASSED or FAILED, as the check decided. NOT_ATTEMPTED when the check couldn't run for a reason outside the
+        final workspace, and then it counts 0 of its points
+      enum: [PASSED, FAILED, NOT_ATTEMPTED]
+    NotAttemptedReason:
+      type: string
+      description: >-
+        Why a check wasn't attempted. SANDBOX_FAILURE: the sandbox API couldn't run the check, or it lost the sandbox.
+        IMAGE_UNAVAILABLE: the check's image couldn't be pulled. NO_CAPACITY: no sandbox within the configured time.
+        CANCELED: the client canceled the score
+      enum: [SANDBOX_FAILURE, IMAGE_UNAVAILABLE, NO_CAPACITY, CANCELED]
+    NullableNotAttemptedReason:
+      type: string
+      nullable: true
+      description: A NotAttemptedReason, or null
+      enum: [SANDBOX_FAILURE, IMAGE_UNAVAILABLE, NO_CAPACITY, CANCELED, null]
+    CommandState:
+      type: string
+      description: >-
+        How the check's command ended. EXITED, with its exit code. TIME_LIMIT and MEMORY_LIMIT when that limit ended it,
+        and then the check FAILED. The sandbox API's other ends make the check NOT_ATTEMPTED: KILLED by a cancel gives
+        CANCELED, and SANDBOX_STOPPED or LOST gives SANDBOX_FAILURE. So does a sandbox that couldn't start with its
+        controls, or with its image's labels. A program that doesn't exist (COMMAND_CANNOT_START) makes the check FAILED
+        when it's under `/workspace`, and NOT_ATTEMPTED when it's elsewhere
+      enum: [EXITED, TIME_LIMIT, MEMORY_LIMIT]
+    CheckEvidence:
+      type: object
+      nullable: true
+      description: >-
+        How a check's command ended, and the end of its output. Null when the check wasn't attempted, or when its
+        command couldn't start. The final workspace's code wrote that output, so it's untrusted: a client escapes it,
+        and never gives it to a model as instructions. The checks component never logs it
+      required: [command_state, started_at, ended_at, stdout, stderr, stdout_bytes, stderr_bytes, stdout_truncated,
+                 stderr_truncated]
+      properties:
+        command_state:
+          $ref: '#/components/schemas/CommandState'
+        exit_code:
+          type: integer
+          nullable: true
+          description: The command's exit code, set only when it EXITED
+        started_at:
+          type: string
+          format: date-time
+          description: When the command started, which is also when its time limit started
+        ended_at:
+          type: string
+          format: date-time
+          description: When the command ended
+        stdout:
+          type: string
+          description: >-
+            The end of the command's standard output, at most 64 KiB once written as JSON. Bytes that aren't valid
+            UTF-8, and a character cut at the start, become U+FFFD. A score is kept and read whole, so 100 checks stay
+            under 13 MiB of output
+        stderr:
+          type: string
+          description: The end of the command's standard error, in the same way as stdout
+        stdout_bytes:
+          type: integer
+          format: int64
+          description: How many bytes the command wrote to its standard output in all
+        stderr_bytes:
+          type: integer
+          format: int64
+          description: How many bytes the command wrote to its standard error in all
+        stdout_truncated:
+          type: boolean
+          description: Whether stdout holds only the end of the output, because of the 64 KiB cut
+        stderr_truncated:
+          type: boolean
+          description: Whether stderr holds only the end of the output, because of the 64 KiB cut
+    CheckOutcome:
+      type: object
+      description: >-
+        One check's result in one score. The applied limits, and the digest of the image that ran on the sandbox's
+        platform, are null when no sandbox started. The evidence is null when the check wasn't attempted, or when its
+        command couldn't start
+      required: [check_id, verdict, points_got, points_possible]
+      properties:
+        check_id:
+          $ref: '#/components/schemas/CheckId'
+        verdict:
+          $ref: '#/components/schemas/CheckVerdict'
+        points_got:
+          type: number
+          format: double
+          description: >-
+            The points that the check got, from 0 to its points possible. A number, so a later kind of check can give
+            partial points
+          minimum: 0
+        points_possible:
+          $ref: '#/components/schemas/Points'
+        not_attempted_reason:
+          $ref: '#/components/schemas/NullableNotAttemptedReason'
+        applied_limits:
+          $ref: '#/components/schemas/CheckLimits'
+        resolved_image_digest:
+          $ref: '#/components/schemas/NullableSha256Digest'
+        evidence:
+          $ref: '#/components/schemas/CheckEvidence'
+    Score:
+      type: object
+      description: >-
+        A score of one final workspace against a task's checks. It records everything that produced it, so it can be
+        reproduced and compared
+      required: [score_id, correlation_id, client, api_version, state, checks, archive_digests, allowlist,
+                 scoring_method, awaiting_archives, check_outcomes, created_at]
+      properties:
+        score_id:
+          $ref: '#/components/schemas/ScoreId'
+        correlation_id:
+          $ref: '#/components/schemas/CorrelationId'
+        client:
+          $ref: '#/components/schemas/ClientName'
+        api_version:
+          $ref: '#/components/schemas/ChecksVersion'
+        state:
+          $ref: '#/components/schemas/ScoreState'
+        failure_reason:
+          $ref: '#/components/schemas/NullableScoreFailureReason'
+        checks:
+          type: array
+          items:
+            $ref: '#/components/schemas/Check'
+        archive_digests:
+          $ref: '#/components/schemas/ArchiveDigests'
+        allowlist:
+          type: array
+          items:
+            $ref: '#/components/schemas/AllowRule'
+        scoring_method:
+          $ref: '#/components/schemas/PinnedScoringMethod'
+        archives_due_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the declared archives must have arrived. Null once every declared archive has arrived
+        awaiting_archives:
+          type: array
+          description: >-
+            The declared archives that haven't arrived. A FAILED score keeps the list that it failed with
+          items:
+            $ref: '#/components/schemas/ArchiveKind'
+        check_outcomes:
+          type: array
+          description: >-
+            The outcomes recorded so far, in the checks' order. Holds every check's outcome once the score is COMPUTED
+          items:
+            $ref: '#/components/schemas/CheckOutcome'
+        all_checks_attempted:
+          type: boolean
+          nullable: true
+          description: Whether every check was attempted. Set once the score is COMPUTED
+        total_percent:
+          type: number
+          format: double
+          nullable: true
+          description: The score's total, from 0 to 100, as its scoring method computed it. Set once it's COMPUTED
+          minimum: 0
+          maximum: 100
+        created_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+          nullable: true
+    ScoreSummary:
+      type: object
+      description: A score in a list, without its checks and outcomes
+      required: [score_id, correlation_id, state, created_at]
+      properties:
+        score_id:
+          $ref: '#/components/schemas/ScoreId'
+        correlation_id:
+          $ref: '#/components/schemas/CorrelationId'
+        state:
+          $ref: '#/components/schemas/ScoreState'
+        all_checks_attempted:
+          type: boolean
+          nullable: true
+        total_percent:
+          type: number
+          format: double
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+          nullable: true
+    ScoreList:
+      type: object
+      required: [scores]
+      properties:
+        scores:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScoreSummary'
     ChecksVersion:
       type: string
       description: A minor version of this API, written as its major and minor numbers
@@ -120,13 +965,25 @@ components:
       enum:
         - INVALID_REQUEST
         - UNSUPPORTED_VERSION
+        - DIGEST_MISMATCH
+        - ARCHIVE_REFUSED
         - UNAUTHORIZED
         - NOT_FOUND
+        - SCORE_NOT_FOUND
         - METHOD_NOT_ALLOWED
         - NOT_ACCEPTABLE
         - UNSUPPORTED_MEDIA_TYPE
+        - IDEMPOTENCY_KEY_IN_USE
+        - SCORE_NOT_PENDING
+        - IDEMPOTENCY_KEY_REUSED
+        - SCORING_METHOD_UNKNOWN
+        - HOST_NOT_ALLOWED
+        - ARCHIVE_NOT_DECLARED
+        - SCORE_NEEDS_NEWER_VERSION
         - PAYLOAD_TOO_LARGE
         - RATE_LIMITED
+        - QUOTA_EXCEEDED
+        - STORE_FULL
         - INTERNAL_ERROR
     Problem:
       type: object
@@ -177,7 +1034,10 @@ components:
         The request isn't valid. INVALID_REQUEST: a field breaks the document's rules, or is unknown, or an enum's value
         is unknown. The same code covers a body that can't be read, a parameter of the wrong type, and a missing
         parameter or header. UNSUPPORTED_VERSION: the checks component doesn't support the version that the
-        Checks-Version header names.
+        Checks-Version header names. SCORE_NEEDS_NEWER_VERSION: a newer minor version created the score, and the request
+        names an older one. DIGEST_MISMATCH: an archive doesn't match its digest. ARCHIVE_REFUSED: an archive holds an
+        entry that the sandbox API's rules for an archive refuse, or it goes over the configured bounds once unpacked. A
+        problem's detail never quotes a path or a name from an archive, because the archive's author chose them.
       content:
         application/problem+json:
           schema:
@@ -187,6 +1047,12 @@ components:
               $ref: '#/components/examples/UnknownFieldProblem'
             unsupportedVersion:
               $ref: '#/components/examples/UnsupportedVersionProblem'
+            digestMismatch:
+              $ref: '#/components/examples/DigestMismatchProblem'
+            archiveRefused:
+              $ref: '#/components/examples/ArchiveRefusedProblem'
+            scoreNeedsNewerVersion:
+              $ref: '#/components/examples/ScoreNeedsNewerVersionProblem'
     Unauthorized:
       description: The request has no key, or a key that doesn't work
       headers:
@@ -203,6 +1069,51 @@ components:
             detail: null
             code: UNAUTHORIZED
             field: Authorization
+    ScoreNotFound:
+      description: No score of the calling client has this id. Another client's score answers this too
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: tag:strgm-ai.com,2026:code-checks:problem:score-not-found
+            title: No score has this id
+            status: 404
+            detail: null
+            code: SCORE_NOT_FOUND
+            field: score_id
+    Conflict:
+      description: >-
+        The request can't be taken now. IDEMPOTENCY_KEY_IN_USE: a request with the same idempotency key hasn't finished
+        yet. SCORE_NOT_PENDING: the score has left PENDING, so it takes no other archive.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            idempotencyKeyInUse:
+              $ref: '#/components/examples/IdempotencyKeyInUseProblem'
+            scoreNotPending:
+              $ref: '#/components/examples/ScoreNotPendingProblem'
+    Unprocessable:
+      description: >-
+        The request is valid, but the checks component can't do what it asks. IDEMPOTENCY_KEY_REUSED: the idempotency
+        key came before with another body. SCORING_METHOD_UNKNOWN: no installed scoring method has that name and
+        version. HOST_NOT_ALLOWED: the allowlist names a host that a check may not reach. ARCHIVE_NOT_DECLARED: the
+        score's request declared no such archive.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            idempotencyKeyReused:
+              $ref: '#/components/examples/IdempotencyKeyReusedProblem'
+            scoringMethodUnknown:
+              $ref: '#/components/examples/ScoringMethodUnknownProblem'
+            hostNotAllowed:
+              $ref: '#/components/examples/HostNotAllowedProblem'
+            archiveNotDeclared:
+              $ref: '#/components/examples/ArchiveNotDeclaredProblem'
     NotAcceptable:
       description: The request's Accept header allows none of the operation's media types
       content:
@@ -241,14 +1152,31 @@ components:
             type: tag:strgm-ai.com,2026:code-checks:problem:payload-too-large
             title: The body is too large
             status: 413
-            detail: This service takes archives of at most 2 GiB
+            detail: The checks component takes archives of at most 2 GiB
             code: PAYLOAD_TOO_LARGE
             field: null
             max_body_bytes: 2147483648
     TooManyRequests:
       description: >-
-        The caller sends requests too fast (RATE_LIMITED). A request with a working key counts only against that key.
-        Requests without a working key share one limit of their own, so a key guesser can't slow a client
+        RATE_LIMITED: the caller sends requests too fast, or has too many waits open. A request with a working key
+        counts only against that key. Requests without a working key share one limit of their own, so a key guesser
+        can't slow a client. QUOTA_EXCEEDED: the client has its configured number of unfinished scores, or of bytes in
+        their archives
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            rateLimited:
+              $ref: '#/components/examples/RateLimitedProblem'
+            quotaExceeded:
+              $ref: '#/components/examples/QuotaExceededProblem'
+    ServiceUnavailable:
+      description: >-
+        STORE_FULL: the checks component's store for archives is full. A client tries again after Retry-After
       headers:
         Retry-After:
           $ref: '#/components/headers/RetryAfter'
@@ -257,11 +1185,11 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
           example:
-            type: tag:strgm-ai.com,2026:code-checks:problem:rate-limited
-            title: The caller sends requests too fast
-            status: 429
+            type: tag:strgm-ai.com,2026:code-checks:problem:store-full
+            title: The store for archives is full
+            status: 503
             detail: null
-            code: RATE_LIMITED
+            code: STORE_FULL
             field: null
     InternalError:
       description: >-
@@ -278,6 +1206,403 @@ components:
             code: INTERNAL_ERROR
             field: null
   examples:
+    JavaTaskScoreRequest:
+      summary: The introduction's example, a Java task with three checks
+      value:
+        correlation_id: run-01a29e11-f3c0-7d2a-8b1e-5c4d3a2b1f00
+        scoring_method:
+          name: points-fraction
+          version: 1.0.0
+        checks:
+          - check_id: builds
+            name: It builds
+            kind: COMMAND
+            points: 10
+            time_limit_seconds: 900
+            image: ghcr.io/strgm-ai/jdk21@sha256:5f0c2c4d8a1e9b7f3d6a0e2c4b8d1f7a9e3c5b0d2f4a6c8e1b3d5f7a9c0e2b4d
+            argv: [gradle, assemble, --offline]
+          - check_id: unit-tests
+            name: The unit tests pass
+            kind: COMMAND
+            points: 30
+            time_limit_seconds: 900
+            image: ghcr.io/strgm-ai/jdk21@sha256:5f0c2c4d8a1e9b7f3d6a0e2c4b8d1f7a9e3c5b0d2f4a6c8e1b3d5f7a9c0e2b4d
+            argv: [gradle, test, --offline]
+          - check_id: held-out-tests
+            name: The held-out tests pass
+            kind: COMMAND
+            points: 60
+            time_limit_seconds: 900
+            image: ghcr.io/strgm-ai/jdk21@sha256:5f0c2c4d8a1e9b7f3d6a0e2c4b8d1f7a9e3c5b0d2f4a6c8e1b3d5f7a9c0e2b4d
+            argv: [gradle, test, --offline, -PheldOutTests=/read-only]
+            check_files: true
+            limits:
+              memory_bytes: 4294967296
+        archive_digests:
+          final_workspace: sha256:5f8a3c1e9b7d2f4a6c8e0b1d3f5a7c9e2b4d6f8a0c1e3b5d7f9a1c3e5b7d9f0a
+          check_files: sha256:9c1e3a5b7d9f0b2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d
+    PendingScore:
+      summary: A score that waits for both of its archives
+      value:
+        score_id: 01a29f3c-7b21-7c4e-9d10-3e5f7a9b1c2d
+        correlation_id: run-01a29e11-f3c0-7d2a-8b1e-5c4d3a2b1f00
+        client: ace-core
+        api_version: '1.0'
+        state: PENDING
+        failure_reason: null
+        checks:
+          - check_id: builds
+            name: It builds
+            kind: COMMAND
+            points: 10
+            time_limit_seconds: 900
+            image: ghcr.io/strgm-ai/jdk21@sha256:5f0c2c4d8a1e9b7f3d6a0e2c4b8d1f7a9e3c5b0d2f4a6c8e1b3d5f7a9c0e2b4d
+            argv: [gradle, assemble, --offline]
+            check_files: false
+          - check_id: unit-tests
+            name: The unit tests pass
+            kind: COMMAND
+            points: 30
+            time_limit_seconds: 900
+            image: ghcr.io/strgm-ai/jdk21@sha256:5f0c2c4d8a1e9b7f3d6a0e2c4b8d1f7a9e3c5b0d2f4a6c8e1b3d5f7a9c0e2b4d
+            argv: [gradle, test, --offline]
+            check_files: false
+          - check_id: held-out-tests
+            name: The held-out tests pass
+            kind: COMMAND
+            points: 60
+            time_limit_seconds: 900
+            image: ghcr.io/strgm-ai/jdk21@sha256:5f0c2c4d8a1e9b7f3d6a0e2c4b8d1f7a9e3c5b0d2f4a6c8e1b3d5f7a9c0e2b4d
+            argv: [gradle, test, --offline, -PheldOutTests=/read-only]
+            check_files: true
+            limits:
+              memory_bytes: 4294967296
+        archive_digests:
+          final_workspace: sha256:5f8a3c1e9b7d2f4a6c8e0b1d3f5a7c9e2b4d6f8a0c1e3b5d7f9a1c3e5b7d9f0a
+          check_files: sha256:9c1e3a5b7d9f0b2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d
+          golden_results: null
+        allowlist: []
+        scoring_method:
+          name: points-fraction
+          version: 1.0.0
+          content_digest: sha256:2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d0f2a4c6e8b1d3f
+        archives_due_at: '2026-12-25T10:10:00Z'
+        awaiting_archives: [FINAL_WORKSPACE, CHECK_FILES]
+        check_outcomes: []
+        all_checks_attempted: null
+        total_percent: null
+        created_at: '2026-12-25T10:00:00Z'
+        ended_at: null
+    ComputedScore:
+      summary: The introduction's example, scored at 40%
+      value:
+        score_id: 01a29f3c-7b21-7c4e-9d10-3e5f7a9b1c2d
+        correlation_id: run-01a29e11-f3c0-7d2a-8b1e-5c4d3a2b1f00
+        client: ace-core
+        api_version: '1.0'
+        state: COMPUTED
+        failure_reason: null
+        checks:
+          - check_id: builds
+            name: It builds
+            kind: COMMAND
+            points: 10
+            time_limit_seconds: 900
+            image: ghcr.io/strgm-ai/jdk21@sha256:5f0c2c4d8a1e9b7f3d6a0e2c4b8d1f7a9e3c5b0d2f4a6c8e1b3d5f7a9c0e2b4d
+            argv: [gradle, assemble, --offline]
+            check_files: false
+          - check_id: unit-tests
+            name: The unit tests pass
+            kind: COMMAND
+            points: 30
+            time_limit_seconds: 900
+            image: ghcr.io/strgm-ai/jdk21@sha256:5f0c2c4d8a1e9b7f3d6a0e2c4b8d1f7a9e3c5b0d2f4a6c8e1b3d5f7a9c0e2b4d
+            argv: [gradle, test, --offline]
+            check_files: false
+          - check_id: held-out-tests
+            name: The held-out tests pass
+            kind: COMMAND
+            points: 60
+            time_limit_seconds: 900
+            image: ghcr.io/strgm-ai/jdk21@sha256:5f0c2c4d8a1e9b7f3d6a0e2c4b8d1f7a9e3c5b0d2f4a6c8e1b3d5f7a9c0e2b4d
+            argv: [gradle, test, --offline, -PheldOutTests=/read-only]
+            check_files: true
+            limits:
+              memory_bytes: 4294967296
+        archive_digests:
+          final_workspace: sha256:5f8a3c1e9b7d2f4a6c8e0b1d3f5a7c9e2b4d6f8a0c1e3b5d7f9a1c3e5b7d9f0a
+          check_files: sha256:9c1e3a5b7d9f0b2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d
+          golden_results: null
+        allowlist: []
+        scoring_method:
+          name: points-fraction
+          version: 1.0.0
+          content_digest: sha256:2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d0f2a4c6e8b1d3f
+        archives_due_at: null
+        awaiting_archives: []
+        check_outcomes:
+          - check_id: builds
+            verdict: PASSED
+            points_got: 10
+            points_possible: 10
+            not_attempted_reason: null
+            applied_limits:
+              cpus: 2.0
+              memory_bytes: 2147483648
+              disk_bytes: 10737418240
+              max_processes: 256
+            resolved_image_digest: sha256:8e2a4c6b0d1f3a5c7e9b2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a2c
+            evidence:
+              command_state: EXITED
+              exit_code: 0
+              started_at: '2026-12-25T10:00:25Z'
+              ended_at: '2026-12-25T10:01:06Z'
+              stdout: "> Task :compileJava\n> Task :assemble\n\nBUILD SUCCESSFUL in 41s\n\
+                2 actionable tasks: 2 executed\n"
+              stderr: ''
+              stdout_bytes: 93
+              stderr_bytes: 0
+              stdout_truncated: false
+              stderr_truncated: false
+          - check_id: unit-tests
+            verdict: PASSED
+            points_got: 30
+            points_possible: 30
+            not_attempted_reason: null
+            applied_limits:
+              cpus: 2.0
+              memory_bytes: 2147483648
+              disk_bytes: 10737418240
+              max_processes: 256
+            resolved_image_digest: sha256:8e2a4c6b0d1f3a5c7e9b2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a2c
+            evidence:
+              command_state: EXITED
+              exit_code: 0
+              started_at: '2026-12-25T10:00:25Z'
+              ended_at: '2026-12-25T10:01:18Z'
+              stdout: "> Task :test\n\nBUILD SUCCESSFUL in 52s\n4 actionable tasks: 1 executed, 3 up-to-date\n"
+              stderr: ''
+              stdout_bytes: 83
+              stderr_bytes: 0
+              stdout_truncated: false
+              stderr_truncated: false
+          - check_id: held-out-tests
+            verdict: FAILED
+            points_got: 0
+            points_possible: 60
+            not_attempted_reason: null
+            applied_limits:
+              cpus: 2.0
+              memory_bytes: 4294967296
+              disk_bytes: 10737418240
+              max_processes: 256
+            resolved_image_digest: sha256:8e2a4c6b0d1f3a5c7e9b2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a2c
+            evidence:
+              command_state: EXITED
+              exit_code: 1
+              started_at: '2026-12-25T10:00:25Z'
+              ended_at: '2026-12-25T10:01:24Z'
+              stdout: "48 tests completed, 2 failed\n\n> Task :test FAILED\n\n\
+                FAILURE: Build failed with an exception.\n\nBUILD FAILED in 58s\n"
+              stderr: ''
+              stdout_bytes: 81920
+              stderr_bytes: 0
+              stdout_truncated: true
+              stderr_truncated: false
+        all_checks_attempted: true
+        total_percent: 40.0
+        created_at: '2026-12-25T10:00:00Z'
+        ended_at: '2026-12-25T10:01:25Z'
+    CanceledScore:
+      summary: A score that the client canceled while its one check ran
+      value:
+        score_id: 01a2a0b4-1c3e-7f5a-8b2d-4e6f8a0c2e4b
+        correlation_id: run-01a29e11-f3c0-7d2a-8b1e-5c4d3a2b1f00
+        client: ace-core
+        api_version: '1.0'
+        state: CANCELED
+        failure_reason: null
+        checks:
+          - check_id: unit-tests
+            name: The unit tests pass
+            kind: COMMAND
+            points: 30
+            time_limit_seconds: 900
+            image: ghcr.io/strgm-ai/jdk21@sha256:5f0c2c4d8a1e9b7f3d6a0e2c4b8d1f7a9e3c5b0d2f4a6c8e1b3d5f7a9c0e2b4d
+            argv: [gradle, test, --offline]
+            check_files: false
+        archive_digests:
+          final_workspace: sha256:5f8a3c1e9b7d2f4a6c8e0b1d3f5a7c9e2b4d6f8a0c1e3b5d7f9a1c3e5b7d9f0a
+          check_files: null
+          golden_results: null
+        allowlist: []
+        scoring_method:
+          name: points-fraction
+          version: 1.0.0
+          content_digest: sha256:2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d0f2a4c6e8b1d3f
+        archives_due_at: null
+        awaiting_archives: []
+        check_outcomes:
+          - check_id: unit-tests
+            verdict: NOT_ATTEMPTED
+            points_got: 0
+            points_possible: 30
+            not_attempted_reason: CANCELED
+            applied_limits:
+              cpus: 2.0
+              memory_bytes: 2147483648
+              disk_bytes: 10737418240
+              max_processes: 256
+            resolved_image_digest: sha256:8e2a4c6b0d1f3a5c7e9b2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a2c
+            evidence: null
+        all_checks_attempted: null
+        total_percent: null
+        created_at: '2026-12-25T10:00:00Z'
+        ended_at: '2026-12-25T10:02:00Z'
+    InputsNotReceivedScore:
+      summary: A score whose final workspace didn't arrive by its deadline
+      value:
+        score_id: 01a2a1c5-2d4f-7a6b-9c3e-5f7a9b1d3f5c
+        correlation_id: run-01a29e11-f3c0-7d2a-8b1e-5c4d3a2b1f00
+        client: ace-core
+        api_version: '1.0'
+        state: FAILED
+        failure_reason: INPUTS_NOT_RECEIVED
+        checks:
+          - check_id: unit-tests
+            name: The unit tests pass
+            kind: COMMAND
+            points: 30
+            time_limit_seconds: 900
+            image: ghcr.io/strgm-ai/jdk21@sha256:5f0c2c4d8a1e9b7f3d6a0e2c4b8d1f7a9e3c5b0d2f4a6c8e1b3d5f7a9c0e2b4d
+            argv: [gradle, test, --offline]
+            check_files: false
+        archive_digests:
+          final_workspace: sha256:5f8a3c1e9b7d2f4a6c8e0b1d3f5a7c9e2b4d6f8a0c1e3b5d7f9a1c3e5b7d9f0a
+          check_files: null
+          golden_results: null
+        allowlist: []
+        scoring_method:
+          name: points-fraction
+          version: 1.0.0
+          content_digest: sha256:2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d0f2a4c6e8b1d3f
+        archives_due_at: '2026-12-25T10:10:00Z'
+        awaiting_archives: [FINAL_WORKSPACE]
+        check_outcomes: []
+        all_checks_attempted: null
+        total_percent: null
+        created_at: '2026-12-25T10:00:00Z'
+        ended_at: '2026-12-25T10:10:00Z'
+    ScoreListWithOne:
+      summary: One score for a run
+      value:
+        scores:
+          - score_id: 01a29f3c-7b21-7c4e-9d10-3e5f7a9b1c2d
+            correlation_id: run-01a29e11-f3c0-7d2a-8b1e-5c4d3a2b1f00
+            state: COMPUTED
+            all_checks_attempted: true
+            total_percent: 40.0
+            created_at: '2026-12-25T10:00:00Z'
+            ended_at: '2026-12-25T10:01:25Z'
+    DigestMismatchProblem:
+      summary: An archive that doesn't match its declared digest
+      value:
+        type: tag:strgm-ai.com,2026:code-checks:problem:digest-mismatch
+        title: The archive doesn't match its digest
+        status: 400
+        detail: The archive may have been cut short on the way
+        code: DIGEST_MISMATCH
+        field: Repr-Digest
+    ArchiveRefusedProblem:
+      summary: An archive with an entry that the sandbox API's rules refuse
+      value:
+        type: tag:strgm-ai.com,2026:code-checks:problem:archive-refused
+        title: The archive holds an entry that the rules refuse
+        status: 400
+        detail: An entry's path leaves the archive's root
+        code: ARCHIVE_REFUSED
+        field: null
+    IdempotencyKeyInUseProblem:
+      summary: A retry while the first request still runs
+      value:
+        type: tag:strgm-ai.com,2026:code-checks:problem:idempotency-key-in-use
+        title: A request with this idempotency key hasn't finished
+        status: 409
+        detail: null
+        code: IDEMPOTENCY_KEY_IN_USE
+        field: Idempotency-Key
+    ScoreNotPendingProblem:
+      summary: An archive for a score that has started
+      value:
+        type: tag:strgm-ai.com,2026:code-checks:problem:score-not-pending
+        title: The score has left PENDING
+        status: 409
+        detail: The score is RUNNING
+        code: SCORE_NOT_PENDING
+        field: null
+    IdempotencyKeyReusedProblem:
+      summary: An idempotency key that came before with another body
+      value:
+        type: tag:strgm-ai.com,2026:code-checks:problem:idempotency-key-reused
+        title: The idempotency key came before with another body
+        status: 422
+        detail: null
+        code: IDEMPOTENCY_KEY_REUSED
+        field: Idempotency-Key
+    ScoringMethodUnknownProblem:
+      summary: A scoring method that isn't installed
+      value:
+        type: tag:strgm-ai.com,2026:code-checks:problem:scoring-method-unknown
+        title: No installed scoring method has this name and version
+        status: 422
+        detail: points-fraction 2.0.0 isn't installed
+        code: SCORING_METHOD_UNKNOWN
+        field: scoring_method
+    HostNotAllowedProblem:
+      summary: An allowlist that names a private address
+      value:
+        type: tag:strgm-ai.com,2026:code-checks:problem:host-not-allowed
+        title: A check may not reach this host
+        status: 422
+        detail: 10.0.0.5 is a private address
+        code: HOST_NOT_ALLOWED
+        field: allowlist[0].host
+    ArchiveNotDeclaredProblem:
+      summary: Golden results for a score that declared none
+      value:
+        type: tag:strgm-ai.com,2026:code-checks:problem:archive-not-declared
+        title: The score's request declared no such archive
+        status: 422
+        detail: The request declared no golden results
+        code: ARCHIVE_NOT_DECLARED
+        field: null
+    ScoreNeedsNewerVersionProblem:
+      summary: A score that a newer minor version created
+      value:
+        type: tag:strgm-ai.com,2026:code-checks:problem:score-needs-newer-version
+        title: A newer version created this score
+        status: 400
+        detail: Version 1.1 created this score
+        code: SCORE_NEEDS_NEWER_VERSION
+        field: Checks-Version
+    RateLimitedProblem:
+      summary: A caller that sends requests too fast
+      value:
+        type: tag:strgm-ai.com,2026:code-checks:problem:rate-limited
+        title: The caller sends requests too fast
+        status: 429
+        detail: null
+        code: RATE_LIMITED
+        field: null
+    QuotaExceededProblem:
+      summary: A client with its configured number of unfinished scores
+      value:
+        type: tag:strgm-ai.com,2026:code-checks:problem:quota-exceeded
+        title: The client has reached its quota
+        status: 429
+        detail: The client has 50 unfinished scores, its quota
+        code: QUOTA_EXCEEDED
+        field: null
     UnknownFieldProblem:
       summary: A request with a field that the checks component doesn't know
       value:

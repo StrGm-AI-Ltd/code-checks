@@ -26,6 +26,7 @@ dependencies {
     testImplementation 'org.assertj:assertj-core'
     testImplementation 'org.hibernate.validator:hibernate-validator'
     testImplementation 'tools.jackson.core:jackson-databind'
+    testImplementation 'tools.jackson.dataformat:jackson-dataformat-yaml'
     testRuntimeOnly 'org.apache.tomcat.embed:tomcat-embed-el'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
@@ -51,6 +52,13 @@ def common = [
         generateJsonIncludeAnnotations    : 'false',
         generateJsonSetterNullsAnnotations: 'false',
 ]
+// OpenAPI 3.0 lets a schema allow null only in its own `nullable`, so a nullable value of a named type has a copy
+// of that type, Nullable<Type>, with `nullable: true` (and null in its enum). In the code, a nullable enum is the
+// same enum
+def schemas = new Yaml().load(spec.text).components.schemas
+def nullableEnums = schemas
+        .findAll { name, schema -> name.startsWith('Nullable') && schema.enum }
+        .collectEntries { name, schema -> [(name): "com.strgmai.checks.api.model.${name - 'Nullable'}".toString()] }
 def generated = []
 
 ['server', 'client'].each { kind ->
@@ -66,8 +74,10 @@ def generated = []
         modelPackage.set('com.strgmai.checks.api.model')
         invokerPackage.set('com.strgmai.checks.api')
         validateSpec.set(true)
-        // a UTC timestamp is an Instant (the code conventions' §15.13)
-        typeMappings.set([DateTime: 'Instant'])
+        schemaMappings.set(nullableEnums)
+        // a UTC timestamp is an Instant (the code conventions' §15.13). An upload is an InputStreamResource, the one
+        // type that Spring's ResourceHttpMessageConverter streams; it reads any other Resource into memory
+        typeMappings.set([DateTime: 'Instant', file: 'org.springframework.core.io.InputStreamResource'])
         importMappings.set([Instant: 'java.time.Instant'])
         // a renamed or removed schema must not leave its old class behind in the jar
         cleanupOutput.set(true)
@@ -124,9 +134,59 @@ def checkPatterns = tasks.register('checkPatterns') {
     }
 }
 
+// A copy Nullable<Type> must stay the same as its type, apart from null, or the two would drift apart unseen. And
+// `nullable` beside `allOf` allows no null: the subschema in allOf refuses it, as an OpenAPI 3.0 validator
+// (openapi-schema-validator 0.9.0) shows. So this check refuses both, and proves itself on samples of each.
+def withoutDescription = { Map schema -> schema.findAll { entry -> entry.key != 'description' } }
+def nullableProblemsIn = { Map document ->
+    def documentSchemas = document.components.schemas
+    def copyProblems = documentSchemas
+            .findAll { name, schema -> name.startsWith('Nullable') }
+            .collect { name, copy ->
+                def base = documentSchemas[name - 'Nullable']
+                def expectedCopy = base == null ? null : base + [nullable: true] +
+                        (base.enum ? [enum: base.enum + [null]] : [:])
+                def copyMatchesBase = expectedCopy != null &&
+                        withoutDescription(expectedCopy) == withoutDescription(copy)
+                copyMatchesBase ? null : "$name isn't ${name - 'Nullable'} with null added"
+            }
+            .findAll()
+    def allOfProblems
+    allOfProblems = { node, path ->
+        if (node instanceof Map) {
+            (node.nullable == true && node.allOf ? ["$path has nullable beside allOf"] : []) +
+                    node.collectMany { key, value -> allOfProblems(value, "$path.$key") }
+        } else if (node instanceof List) {
+            node.withIndex().collectMany { value, index -> allOfProblems(value, "$path[$index]") }
+        } else {
+            []
+        }
+    }
+    copyProblems + allOfProblems(document, '')
+}
+def nullableSamples = file("$projectDir/build-check-samples/nullable-copies.yaml")
+def checkNullableCopies = tasks.register('checkNullableCopies') {
+    inputs.files(spec, nullableSamples)
+    doLast {
+        def samples = new Yaml().load(nullableSamples.text)
+        if (!(samples instanceof Map) || samples.isEmpty()) {
+            throw new GradleException("$nullableSamples holds no samples, so checkNullableCopies would prove nothing")
+        }
+        def missedSamples = samples.findAll { sampleName, sample -> !nullableProblemsIn(sample) }
+        if (missedSamples) {
+            throw new GradleException("checkNullableCopies misses these samples: ${missedSamples.keySet()}")
+        }
+        def problems = nullableProblemsIn(new Yaml().load(spec.text))
+        if (problems) {
+            throw new GradleException("These nullable values allow no null, or differ from their type: $problems")
+        }
+    }
+}
+
 sourceSets.main.java.srcDirs += generated
 tasks.named('compileJava') {
     dependsOn checkPatterns
+    dependsOn checkNullableCopies
     dependsOn tasks.matching { it.name.startsWith('generate') && it.group == 'openapi' }
 }
 
