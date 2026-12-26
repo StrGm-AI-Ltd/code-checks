@@ -36,6 +36,10 @@ the gate measures nothing until the first hand-written class. CI sends the cover
 holds no class, so until the first hand-written class, CI posts `codecov/patch` as passing with Codecov's
 `empty-upload` command.
 
+The gate also runs for a module without tests, and counts each of its classes as missed.
+So once a class is hand-written, `./gradlew build -x test` fails the gate.
+`./gradlew assemble` is the build without tests. CI fails when a passing build wrote no coverage report.
+
 A response may gain properties in a minor version. So a client's JSON mapper must accept properties that it doesn't
 know. Jackson 3's mappers, Spring's included, accept them by default. Jackson 2's `ObjectMapper` refuses them, so a
 Jackson 2 client turns its `FAIL_ON_UNKNOWN_PROPERTIES` off. `ResponseEvolutionTest` reads a problem with an unknown
