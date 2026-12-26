@@ -96,6 +96,7 @@ def generated = []
     }
 }
 
+// TODO(StrGm-AI-Ltd/agent-sandbox#14): move this check, and agent-sandbox's copy, into one shared Gradle plugin
 // OpenAPI Generator rewrites `*/` as `*_/` and `/*` as `/_*` in a pattern, so that the pattern can't end a Java
 // comment. That changes what the pattern matches: a path check once let `a/../../etc/passwd` through. So a pattern
 // writes a slash as `[/]`, and this check refuses one that doesn't. It reads every pattern through a YAML parser,
@@ -134,6 +135,7 @@ def checkPatterns = tasks.register('checkPatterns') {
     }
 }
 
+// TODO(StrGm-AI-Ltd/agent-sandbox#14): move this check, and agent-sandbox's copy, into one shared Gradle plugin
 // A copy Nullable<Type> must stay the same as its type, apart from null, or the two would drift apart unseen. And
 // `nullable` beside `allOf` allows no null: the subschema in allOf refuses it, as an OpenAPI 3.0 validator
 // (openapi-schema-validator 0.9.0) shows. So this check refuses both, and proves itself on samples of each.
