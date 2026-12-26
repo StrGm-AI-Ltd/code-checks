@@ -40,8 +40,8 @@ version that `detail` names, or a newer one.
 ### digest-mismatch
 
 Code `DIGEST_MISMATCH`. An uploaded archive doesn't match its `Repr-Digest` header, or the digest (the hash that names
-its exact content) that the score's request declared for it. The archive may have been cut short on the way. The score
-stays PENDING, so send the archive again before the score's `archives_due_at`.
+its exact content) or the size that the score's request declared for it. The archive may have been cut short on the way.
+The score stays PENDING, so send the archive again before the score's `archives_due_at`.
 
 ### archive-refused
 
@@ -104,7 +104,8 @@ already has succeeds instead.
 ### payload-too-large
 
 Code `PAYLOAD_TOO_LARGE`. The body is larger than the checks component's configured limit for the operation.
-The `max_body_bytes` field gives the limit, in bytes.
+The `max_body_bytes` field gives the limit, in bytes. A new score gets it at once when an archive's declared size is
+over the upload's limit.
 
 ## 422: valid, but not possible
 
@@ -119,7 +120,7 @@ Code `SCORING_METHOD_UNKNOWN`. No installed scoring method has the request's nam
 
 ### host-not-allowed
 
-Code `HOST_NOT_ALLOWED`. The score's allowlist (the hosts that a check may reach) names a host that a check may not
+Code `HOST_NOT_ALLOWED`. A check's allowlist (the hosts that the check may reach) names a host that the check may not
 reach. That's the host machine, a loopback address (the machine's own), a link-local, private, multicast or unspecified
 address, or a name made only of digits. It's also any host that no entry of the operator's configured ceiling names
 exactly. Without a ceiling, no host is allowed. `field` names the rule.
@@ -138,15 +139,16 @@ guesser can't slow a client. Try again after the seconds that the `Retry-After` 
 
 ### quota-exceeded
 
-Code `QUOTA_EXCEEDED`. The client has reached a configured quota: its number of unfinished scores, or the bytes in their
-archives. A score's archives are deleted when the score ends. So try again after a score has ended, or after the seconds
-that the `Retry-After` header gives.
+Code `QUOTA_EXCEEDED`. A new score would take the client over a configured quota: its number of unfinished scores, or
+the declared bytes of their archives. A score's reserved bytes are freed, and its archives deleted, when the score ends.
+So try again after a score has ended, or after the seconds that the `Retry-After` header gives.
 
 ## 503: the store is full
 
 ### store-full
 
-Code `STORE_FULL`. The checks component's store for archives is full, for every client. Try again after the seconds that
+Code `STORE_FULL`. The checks component's store for archives can't reserve a new score's declared bytes, for any
+client. Try again after the seconds that
 the `Retry-After` header gives.
 
 ## 500: the checks component

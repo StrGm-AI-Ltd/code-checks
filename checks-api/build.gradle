@@ -53,11 +53,11 @@ def common = [
         generateJsonSetterNullsAnnotations: 'false',
 ]
 // OpenAPI 3.0 lets a schema allow null only in its own `nullable`, so a nullable value of a named type has a copy
-// of that type, Nullable<Type>, with `nullable: true` (and null in its enum). In the code, a nullable enum is the
-// same enum
+// of that type, Nullable<Type>, with `nullable: true` (and null in its enum). In the code, a nullable enum or object
+// is the same class as its type, so the generator makes no second class for it
 def schemas = new Yaml().load(spec.text).components.schemas
-def nullableEnums = schemas
-        .findAll { name, schema -> name.startsWith('Nullable') && schema.enum }
+def nullableCopyClasses = schemas
+        .findAll { name, schema -> name.startsWith('Nullable') && (schema.enum || schema.type == 'object') }
         .collectEntries { name, schema -> [(name): "com.strgmai.checks.api.model.${name - 'Nullable'}".toString()] }
 def generated = []
 
@@ -74,7 +74,7 @@ def generated = []
         modelPackage.set('com.strgmai.checks.api.model')
         invokerPackage.set('com.strgmai.checks.api')
         validateSpec.set(true)
-        schemaMappings.set(nullableEnums)
+        schemaMappings.set(nullableCopyClasses)
         // a UTC timestamp is an Instant (the code conventions' §15.13). An upload is an InputStreamResource, the one
         // type that Spring's ResourceHttpMessageConverter streams; it reads any other Resource into memory
         typeMappings.set([DateTime: 'Instant', file: 'org.springframework.core.io.InputStreamResource'])

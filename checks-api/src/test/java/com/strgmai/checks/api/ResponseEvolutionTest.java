@@ -50,14 +50,20 @@ class ResponseEvolutionTest {
 
     private static final String ADDED_PROPERTY = "property_added_in_a_later_version";
 
+    private static final String BUILD_CHECK = "builds";
+
+    private static final String HELD_OUT_CHECK = "held-out-tests";
+
     @Test
     void springsConverterReadsTheExampleScoreWithWhatALaterVersionAdds() throws IOException {
         final var scoreJson = documentExample("ComputedScore");
         scoreJson.put(ADDED_PROPERTY, "any value");
-        final var heldOutOutcomeJson = (ObjectNode) scoreJson.get("check_outcomes").get(2);
+        final var heldOutOutcomeJson = outcomeJson(scoreJson, HELD_OUT_CHECK);
         heldOutOutcomeJson.put("verdict", "NOT_ATTEMPTED");
         heldOutOutcomeJson.put("not_attempted_reason", "REASON_FROM_A_LATER_VERSION");
-        ((ObjectNode) heldOutOutcomeJson.get("evidence")).put(ADDED_PROPERTY, "any value");
+        final var buildOutcomeJson = outcomeJson(scoreJson, BUILD_CHECK);
+        final var buildEvidenceJson = (ObjectNode) buildOutcomeJson.get("evidence");
+        buildEvidenceJson.put(ADDED_PROPERTY, "any value");
         final var converter = new JacksonJsonHttpMessageConverter();
         final var inputMessage = jsonMessage(scoreJson.toString());
 
@@ -66,7 +72,11 @@ class ResponseEvolutionTest {
         assertThat(score.getState()).isEqualTo(COMPUTED);
         assertThat(score.getFailureReason()).isNull();
         assertThat(score.getTotalPercent()).isEqualTo(40.0);
-        final var heldOutOutcome = score.getCheckOutcomes().get(2);
+        final var heldOutOutcome = score.getCheckOutcomes()
+                .stream()
+                .filter(outcome -> outcome.getCheckId().equals(HELD_OUT_CHECK))
+                .findFirst()
+                .orElseThrow();
         assertThat(heldOutOutcome.getVerdict()).isEqualTo(NOT_ATTEMPTED);
         assertThat(heldOutOutcome.getNotAttemptedReason())
                 .isEqualTo(NotAttemptedReason.UNKNOWN_DEFAULT_OPEN_API);
@@ -90,6 +100,15 @@ class ResponseEvolutionTest {
         final var problem = (Problem) converter.read(Problem.class, inputMessage);
 
         assertThat(problem.getCode()).isEqualTo(UNKNOWN_DEFAULT_OPEN_API);
+    }
+
+    private static ObjectNode outcomeJson(final ObjectNode scoreJson, final String checkId) {
+        return scoreJson.get("check_outcomes")
+                .valueStream()
+                .filter(outcomeJson -> outcomeJson.get("check_id").asString().equals(checkId))
+                .map(ObjectNode.class::cast)
+                .findFirst()
+                .orElseThrow();
     }
 
     private static ObjectNode documentExample(final String exampleName) throws IOException {
