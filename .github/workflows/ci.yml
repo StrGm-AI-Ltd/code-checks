@@ -1,8 +1,8 @@
 # CI builds the project on every pull request and on main. The build validates the OpenAPI document, and generates and
 # compiles the server and client interfaces from it. Each action is pinned by its commit, with its tag in a comment.
-# The build sends JaCoCo's coverage report to Codecov, whose codecov/patch check gates each pull request's new lines.
-# While every class is generated, the report holds no class, which Codecov refuses without posting its check. So
-# until the first hand-written class, Codecov's empty-upload command posts codecov/patch as passing.
+# CI sends JaCoCo's coverage report to Codecov, whose codecov/patch check gates each pull request's new lines.
+# While every class is generated, the report holds no class, which Codecov refuses. So until the first hand-written
+# class, Codecov's empty-upload command posts codecov/patch as passing.
 # TODO(#2): add PIT and CodeQL with the first hand-written code.
 name: CI
 
@@ -48,12 +48,20 @@ jobs:
           else
             echo "reports=empty" >> "$GITHUB_OUTPUT"
           fi
+      - name: Fail when the build wrote no coverage report
+        if: ${{ success() && steps.coverage.outputs.reports == 'missing' }}
+        run: |
+          echo "::error::No JaCoCo report under */build/reports/jacoco/test/, so Codecov can't check this pull request"
+          exit 1
+      # A failed build still sends its coverage, so that Codecov shows what it missed. A pass is posted only for a
+      # passing build. Both steps pin the Codecov CLI that the action downloads to a release at least two weeks old
       - name: Send the coverage to Codecov
         if: ${{ !cancelled() && steps.coverage.outputs.reports == 'measured' }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           use_oidc: true
           fail_ci_if_error: true
+          version: v11.3.2
       - name: Post codecov/patch as passing, since no class is hand-written yet
         if: ${{ success() && steps.coverage.outputs.reports == 'empty' }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
@@ -62,3 +70,4 @@ jobs:
           force: true
           use_oidc: true
           fail_ci_if_error: true
+          version: v11.3.2
