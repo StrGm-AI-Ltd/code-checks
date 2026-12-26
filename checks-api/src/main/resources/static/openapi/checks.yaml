@@ -10,12 +10,12 @@ info:
     a coding factory can use it as its validator.
 
 
-    **An example.** An agent finishes a Java task. ACE asks for a score of its final workspace, with three checks:
-    "it builds" (10 points), "the unit tests pass" (30) and "the held-out tests pass" (60). The held-out tests are
-    check files: files that the agent never saw during its run. The build and the unit tests pass, and two held-out
-    tests fail. So, with the points-fraction scoring method, the score's total is 40%. For the failed check, the
-    score says what it verifies, gives its author's message for a failure, and says how it failed. The tests' names
-    and values stay out, because the author chose SUMMARY for that check.
+    **An example.** An agent finishes a Java task. ACE asks for a score of its final workspace, with three checks: "it
+    builds" (10 points), "the unit tests pass" (30) and "the held-out tests pass" (60). The held-out tests are check
+    files: files that the agent never saw during its run. The build and the unit tests pass, and two held-out tests
+    fail. So, with the points-fraction scoring method, the score's total is 40%. For the failed check, the score says
+    what it verifies, and gives its author's message for a failure. The tests' names and values stay out, because the
+    author chose SUMMARY for that check.
 
 
     **Clients and keys.** Each client, such as ACE's core or a coding factory, has a client key of its own. Every
@@ -54,11 +54,19 @@ info:
     NO_CAPACITY. A command's time limit starts when its command starts. The checks component removes a check's sandbox
     once its outcome is recorded, and tries again until that succeeds. At startup, it removes every sandbox of its own
     that isn't removed yet, which needs one checks component per service key. Then it runs each RUNNING score's
-    unfinished checks again, and an outcome already recorded stays. It also restarts each PENDING score's deadline for
-    its archives, and ends a removed client's unfinished scores as CANCELED. Each time that it starts a check's sandbox,
-    it checks the check's allowlist against the current ceiling. A rule now outside the ceiling makes the check
+    unfinished checks again, and an outcome already recorded stays. Each PENDING score keeps its deadline for its
+    archives, and a removed client's unfinished scores end CANCELED. Each time that it starts a check's sandbox, it
+    checks the check's allowlist against the current ceiling. A rule now outside the ceiling makes the check
     NOT_ATTEMPTED, with SANDBOX_FAILURE. A score's scoring method is pinned by its digest when the score is created. A
-    score's archives are deleted when the score ends, and only their digests stay.
+    score's archives are deleted when the score ends, and only their digests and declared sizes stay.
+
+
+    **The store for archives.** The store's size is configured, 100 GiB by default, on a volume that only the checks
+    component writes to. The checks component refuses to start when the clients' byte quotas add up to more than the
+    store's size, so one client's reserved bytes never take another client's room. Creating a score checks the client's
+    quotas and the store, and reserves the archives' declared bytes, in one step. So two scores created at the same
+    moment can't both take the last bytes. A score's bytes are freed when its archives are deleted, not when its state
+    changes. At startup, the checks component deletes the archives of every ended score that still has them.
 
 
     **What isolation stops, and what it doesn't.** No agent holds a client key. So during its run, an agent never
@@ -70,12 +78,11 @@ info:
     shows a check's output to an agent.
 
 
-    **Feedback.** A score's feedback is for the user who started the run, who then adjusts the next run's
-    parameters. A client never shows it to an agent. Each check says what it verifies, and gives its author's
-    message for a failure. A failed check's outcome says how it failed. Each check's author decides how much more
-    the score shows, in the check's disclosure: FULL includes the check's evidence, and SUMMARY, the default,
-    withholds it. Without the held-out
-    tests' names and values, the user can't fit the agent to them.
+    **Feedback.** A score's feedback is for the user who started the run, who then adjusts the next run's parameters. A
+    client never shows it to an agent. Each check says what it verifies, and gives its author's message for a failure.
+    Each check's author decides how much more the score shows, in the check's disclosure. FULL includes the check's
+    evidence, which says how its command ended. SUMMARY, the default, withholds it. Without the held-out tests' names
+    and values, the user can't fit the agent to them.
 
 
     **Versions.** Each request names, in its `Checks-Version` header, the minor version that its client was built
@@ -85,11 +92,12 @@ info:
     SCORE_NEEDS_NEWER_VERSION, never a score with parts left out.
 
 
-    **Evolution.** The checks component refuses a request field that it doesn't know, with a 400 that names the
-    field. It refuses a value that it doesn't know in a request's enum in the same way. So a client that sends a
-    newer kind of check gets either that kind or an error. A request schema is closed. When a response returns what
-    a request sent, it uses an open schema of its own. A response may gain properties in a minor version, and a
-    client ignores a property that it doesn't know. So a client's JSON mapper accepts unknown properties.
+    **Evolution.** The checks component refuses a request field that it doesn't know, with a 400 that names the field.
+    It refuses a value that it doesn't know in a request's enum in the same way. It refuses null in a request field
+    whose schema allows none, so sending null can't turn off a default such as SUMMARY. So a client that sends a newer
+    kind of check gets either that kind or an error. A request schema is closed. When a response returns what a request
+    sent, it uses an open schema of its own. A response may gain properties in a minor version, and a client ignores a
+    property that it doesn't know. So a client's JSON mapper accepts unknown properties.
 
 
     Every error has RFC 9457's problem details. The checks component serves the page that explains each problem at
@@ -116,11 +124,13 @@ paths:
         check files and the golden results are others when the task has them. The archives must arrive by the score's
         archives_due_at: the configured time, 10 minutes by default. An archive arrives only through an upload to this
         score. Each archive's digest comes with its declared size. The checks component reserves those bytes when it
-        creates the score, from the client's quota and from its store, and frees them when the score ends. If it can't
-        reserve them, it refuses the score at once. A declared size over the upload's limit gets a 413, with
-        max_body_bytes. A request repeated with the same idempotency key gets the first response again. The 409 means
-        IDEMPOTENCY_KEY_IN_USE. The 422 means IDEMPOTENCY_KEY_REUSED, SCORING_METHOD_UNKNOWN or HOST_NOT_ALLOWED. The
-        429 means RATE_LIMITED or QUOTA_EXCEEDED. The 503 means STORE_FULL.
+        creates the score, from the client's quota and from its store, and frees them when its archives are deleted. It
+        checks the request first. A size that no wait can make fit gets ARCHIVE_TOO_LARGE: a size over the upload's
+        limit, or archives over the client's whole byte quota or over the store's size. Only then does it reserve, so
+        QUOTA_EXCEEDED and STORE_FULL, which a later retry may pass, come last. A request repeated with the same
+        idempotency key gets the first response again. The 409 means IDEMPOTENCY_KEY_IN_USE. The 422 means
+        IDEMPOTENCY_KEY_REUSED, SCORING_METHOD_UNKNOWN, HOST_NOT_ALLOWED or ARCHIVE_TOO_LARGE. The 429 means
+        RATE_LIMITED or QUOTA_EXCEEDED. The 503 means STORE_FULL.
       parameters:
         - $ref: '#/components/parameters/ChecksVersion'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -250,15 +260,19 @@ paths:
       description: >-
         The body is a gzip-compressed tar archive. It must match the digest and the size that the score's request
         declared for that kind of archive. A body longer or shorter than its declared size gets DIGEST_MISMATCH. The
-        checks component checks every entry while it unpacks the archive. Each entry must follow the sandbox API's rules
-        for an archive, within the configured unpacked size and number of entries. Check files also stay within the
-        read-only files' 100,000 entries. A DIGEST_MISMATCH keeps the score PENDING, so the client may send the archive
-        again. A refused archive fails the score at once, with ARCHIVE_REFUSED, because no other archive can match its
-        digest. A repeat with an archive that the score already has succeeds, and changes nothing. An upload after the
-        score's archives_due_at gets SCORE_NOT_PENDING. Another client's score answers 404, before the checks component
-        reads the body. The 400 means INVALID_REQUEST, DIGEST_MISMATCH or ARCHIVE_REFUSED. The 409 means
-        SCORE_NOT_PENDING. The 422 means ARCHIVE_NOT_DECLARED. The 429 means RATE_LIMITED. The score's creation reserved
-        the archive's bytes, so an upload never gets QUOTA_EXCEEDED or STORE_FULL.
+        checks component stops reading a body once it passes its declared size, and never writes more than that. A
+        Content-Length that differs from the declared size gets DIGEST_MISMATCH before the body is read. The checks
+        component checks every entry while it unpacks the archive. Each entry must follow the sandbox API's rules for an
+        archive, within the configured unpacked size and number of entries. Check files also stay within the read-only
+        files' 100,000 entries. A DIGEST_MISMATCH keeps the score PENDING, so the client may send the archive again. A
+        refused archive fails the score at once, with ARCHIVE_REFUSED, because no other archive can match its digest. A
+        repeat with an archive that the score already has succeeds, and changes nothing. An upload after the score's
+        archives_due_at gets SCORE_NOT_PENDING. Another client's score answers 404, before the checks component reads
+        the body. The 400 means INVALID_REQUEST, DIGEST_MISMATCH or ARCHIVE_REFUSED. The 409 means SCORE_NOT_PENDING.
+        The 422 means ARCHIVE_NOT_DECLARED. The 429 means RATE_LIMITED. The score's creation reserved the archive's
+        bytes, so an upload never gets QUOTA_EXCEEDED or STORE_FULL. An upload whose write fails gets a 500, and the
+        score stays PENDING, so a retry may still succeed. The upload's 413 comes only when the operator has lowered the
+        upload's limit since the score was created.
       parameters:
         - $ref: '#/components/parameters/ChecksVersion'
         - $ref: '#/components/parameters/ReprDigest'
@@ -603,7 +617,7 @@ components:
           default: false
           description: >-
             Whether the check gets the check files at `/read-only`. A check that doesn't need them doesn't ask, so its
-            output can't hold them
+            output can't hold them. A check that asks for them can't be FULL
         disclosure:
           $ref: '#/components/schemas/CheckDisclosure'
         allowlist:
@@ -652,8 +666,10 @@ components:
       description: >-
         How much of a check's outcome the score shows. FULL includes its evidence: how its command ended, and the end of
         its output. SUMMARY, the default, withholds the evidence from every client in every version, and the checks
-        component doesn't keep it. So a held-out check stays SUMMARY, and its tests' names and values never leave the
-        checks component
+        component doesn't keep it. A FULL check's evidence may hold anything that its sandbox holds, so its author
+        chooses FULL with that in mind. A check that asks for the check files can't be FULL, because a test runner
+        prints each failed test's name and expected values: the request gets INVALID_REQUEST, which names the check's
+        disclosure. SUMMARY doesn't stop the check's own code from sending what it reads to a host on its allowlist
       default: SUMMARY
       enum: [FULL, SUMMARY]
     AllowRuleRequest:
@@ -705,8 +721,11 @@ components:
     ArchiveSizeBytes:
       type: integer
       format: int64
-      description: An archive's size in bytes as it's uploaded, gzip-compressed, not once unpacked
+      description: >-
+        An archive's size in bytes as it's uploaded, gzip-compressed, not once unpacked. At most 1 TiB, so that the
+        sizes' sum can't overflow
       minimum: 1
+      maximum: 1099511627776
       example: 2418304
     DeclaredArchiveRequest:
       type: object
@@ -1034,6 +1053,7 @@ components:
         - SCORING_METHOD_UNKNOWN
         - HOST_NOT_ALLOWED
         - ARCHIVE_NOT_DECLARED
+        - ARCHIVE_TOO_LARGE
         - SCORE_NEEDS_NEWER_VERSION
         - PAYLOAD_TOO_LARGE
         - RATE_LIMITED
@@ -1081,6 +1101,14 @@ components:
           type: integer
           format: int64
           description: The largest body that the operation takes, in bytes. Set only with PAYLOAD_TOO_LARGE
+          nullable: true
+          example: 2147483648
+        limit_bytes:
+          type: integer
+          format: int64
+          description: >-
+            The limit that a declared size passes, in bytes: the upload's limit, the client's whole byte quota, or the
+            store's size. Set only with ARCHIVE_TOO_LARGE
           nullable: true
           example: 2147483648
   responses:
@@ -1156,7 +1184,8 @@ components:
         The request is valid, but the checks component can't do what it asks. IDEMPOTENCY_KEY_REUSED: the idempotency
         key came before with another body. SCORING_METHOD_UNKNOWN: no installed scoring method has that name and
         version. HOST_NOT_ALLOWED: a check's allowlist names a host that the check may not reach. ARCHIVE_NOT_DECLARED:
-        the score's request declared no such archive.
+        the score's request declared no such archive. ARCHIVE_TOO_LARGE: a declared size passes a limit that no wait can
+        change, which `limit_bytes` gives and `field` names.
       content:
         application/problem+json:
           schema:
@@ -1170,6 +1199,8 @@ components:
               $ref: '#/components/examples/HostNotAllowedProblem'
             archiveNotDeclared:
               $ref: '#/components/examples/ArchiveNotDeclaredProblem'
+            archiveTooLarge:
+              $ref: '#/components/examples/ArchiveTooLargeProblem'
     NotAcceptable:
       description: The request's Accept header allows none of the operation's media types
       content:
@@ -1199,7 +1230,7 @@ components:
     PayloadTooLarge:
       description: >-
         The body is larger than the checks component's configured limit for the operation, which max_body_bytes
-        gives. A new score gets it when an archive's declared size is over the upload's limit
+        gives
       content:
         application/problem+json:
           schema:
@@ -1216,8 +1247,9 @@ components:
       description: >-
         RATE_LIMITED: the caller sends requests too fast, or has too many waits open. A request with a working key
         counts only against that key. Requests without a working key share one limit of their own, so a key guesser
-        can't slow a client. QUOTA_EXCEEDED: a new score would take the client over its configured number of
-        unfinished scores, or over its configured bytes of declared archives
+        can't slow a client. QUOTA_EXCEEDED: a new score would take the client over its configured number of unfinished
+        scores, or over its configured bytes of declared archives, for now. Archives that the whole quota can't hold get
+        ARCHIVE_TOO_LARGE instead
       headers:
         Retry-After:
           $ref: '#/components/headers/RetryAfter'
@@ -1232,8 +1264,8 @@ components:
               $ref: '#/components/examples/QuotaExceededProblem'
     ServiceUnavailable:
       description: >-
-        STORE_FULL: the checks component's store for archives can't reserve a new score's declared bytes. A client
-        tries again after Retry-After
+        STORE_FULL: the store's volume has less free space than a new score's declared bytes need, although the
+        configured sizes add up. A client tries again after Retry-After
       headers:
         Retry-After:
           $ref: '#/components/headers/RetryAfter'
@@ -1243,7 +1275,7 @@ components:
             $ref: '#/components/schemas/Problem'
           example:
             type: tag:strgm-ai.com,2026:code-checks:problem:store-full
-            title: The store for archives is full
+            title: The store can't reserve the score's archives
             status: 503
             detail: null
             code: STORE_FULL
@@ -1636,14 +1668,14 @@ components:
         code: SCORING_METHOD_UNKNOWN
         field: scoring_method
     HostNotAllowedProblem:
-      summary: An allowlist that names a private address
+      summary: A check's allowlist that names a private address
       value:
         type: tag:strgm-ai.com,2026:code-checks:problem:host-not-allowed
         title: A check may not reach this host
         status: 422
         detail: 10.0.0.5 is a private address
         code: HOST_NOT_ALLOWED
-        field: allowlist[0].host
+        field: checks[2].allowlist[0].host
     ArchiveNotDeclaredProblem:
       summary: Golden results for a score that declared none
       value:
@@ -1653,6 +1685,16 @@ components:
         detail: The request declared no golden results
         code: ARCHIVE_NOT_DECLARED
         field: null
+    ArchiveTooLargeProblem:
+      summary: Check files over the upload's limit
+      value:
+        type: tag:strgm-ai.com,2026:code-checks:problem:archive-too-large
+        title: A declared size passes a limit that no wait can change
+        status: 422
+        detail: The check files' declared size passes the upload's limit
+        code: ARCHIVE_TOO_LARGE
+        field: archives.check_files.size_bytes
+        limit_bytes: 2147483648
     ScoreNeedsNewerVersionProblem:
       summary: A score that a newer minor version created
       value:
@@ -1675,7 +1717,7 @@ components:
       summary: A client with its configured number of unfinished scores
       value:
         type: tag:strgm-ai.com,2026:code-checks:problem:quota-exceeded
-        title: The client has reached its quota
+        title: A new score would go over the client's quota
         status: 429
         detail: The client has 50 unfinished scores, its quota
         code: QUOTA_EXCEEDED

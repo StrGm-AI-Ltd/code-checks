@@ -24,10 +24,10 @@ Give the key to the client, and put the hash, 64 lowercase hex digits, in the ch
 client holds at most two keys, so that it can rotate them. The configuration's own key comes with the checks component
 itself.
 
-Three parts come in the next pull request, as [the plan][plan] splits them:
+Three parts come after the review's fix pull requests, as [the plan][plan] splits them:
 - the scoring methods' list;
 - COMPARE checks;
-- the feedback for the user who started the run.
+- the rest of the feedback for the user who started the run: each check's failure message and its failure category.
 
 `./gradlew build` validates the document, and generates and compiles the Spring server and client interfaces from it.
 

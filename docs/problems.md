@@ -21,7 +21,8 @@ Code `INVALID_REQUEST`. The request breaks one of the document's rules:
 - a field's value is outside its rules, a field is unknown, or an enum's value is unknown;
 - the body can't be read;
 - a parameter has the wrong type;
-- a parameter or a header is missing.
+- a parameter or a header is missing;
+- a check that asks for the check files is FULL. `field` names the check's disclosure.
 
 Fix the request before sending it again.
 
@@ -104,8 +105,7 @@ already has succeeds instead.
 ### payload-too-large
 
 Code `PAYLOAD_TOO_LARGE`. The body is larger than the checks component's configured limit for the operation.
-The `max_body_bytes` field gives the limit, in bytes. A new score gets it at once when an archive's declared size is
-over the upload's limit.
+The `max_body_bytes` field gives the limit, in bytes.
 
 ## 422: valid, but not possible
 
@@ -129,6 +129,12 @@ exactly. Without a ceiling, no host is allowed. `field` names the rule.
 
 Code `ARCHIVE_NOT_DECLARED`. The score's request declared no such archive, so the score doesn't take it.
 
+### archive-too-large
+
+Code `ARCHIVE_TOO_LARGE`. A declared size passes a limit that no wait can change: an archive over the upload's limit, or
+a score's archives over the client's whole byte quota or over the store's size. `field` names the size, and
+`limit_bytes` gives the limit. A retry with the same sizes always fails.
+
 ## 429: too many
 
 ### rate-limited
@@ -139,17 +145,17 @@ guesser can't slow a client. Try again after the seconds that the `Retry-After` 
 
 ### quota-exceeded
 
-Code `QUOTA_EXCEEDED`. A new score would take the client over a configured quota: its number of unfinished scores, or
-the declared bytes of their archives. A score's reserved bytes are freed, and its archives deleted, when the score ends.
+Code `QUOTA_EXCEEDED`. A new score would take the client over a configured quota for now: its number of unfinished
+scores, or the declared bytes of their archives. Archives that the whole quota can't hold get `ARCHIVE_TOO_LARGE`
+instead. A score's reserved bytes are freed, and its archives deleted, when the score ends.
 So try again after a score has ended, or after the seconds that the `Retry-After` header gives.
 
 ## 503: the store is full
 
 ### store-full
 
-Code `STORE_FULL`. The checks component's store for archives can't reserve a new score's declared bytes, for any
-client. Try again after the seconds that
-the `Retry-After` header gives.
+Code `STORE_FULL`. The store's volume has less free space than a new score's declared bytes need, although the
+configured sizes add up. It holds for every client. Try again after the seconds that the `Retry-After` header gives.
 
 ## 500: the checks component
 
