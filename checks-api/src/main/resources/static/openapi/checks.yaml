@@ -28,10 +28,11 @@ info:
     ends its key at the next restart. A client is its configured name and the hashes that it last started with. So a
     renamed client is a new client, without its old scores. A name whose configured hashes share none of the hashes
     that it last started with is a new client too. That start deletes the old scores under the name. A rotation keeps
-    one hash across each restart, so it keeps the scores. So while one hash carries over, the checks component can't
-    tell a new party from the old client. The operator gives a new party only new hashes. A score records its client
-    by that name, never by a key. A client reads, uploads to, lists and cancels only its own scores. Another client's
-    score answers 404 before any other answer about that score, and before anything changes.
+    one hash across each restart, so it keeps the scores. So while one hash stays across a restart, the checks
+    component can't tell a new user of the name from the old client. That's why the operator gives a new user only new
+    hashes. A score records its client by that name, never by a key. A client reads, uploads to, lists and cancels
+    only its own scores. Another client's score answers 404 before any other answer about that score, and before
+    anything changes.
 
 
     **Isolation.** Each check runs in a new sandbox, through the sandbox API 1.2, with the checks component's own
@@ -168,12 +169,12 @@ paths:
         through an upload to this score. Each archive's digest comes with its declared size. The checks component
         reserves those bytes when it creates the score, from the client's quota and from its store. It frees them when
         the score's archives are deleted. It checks the request first. A size that no wait can make fit gets
-        ARCHIVE_TOO_LARGE. Such a size is over the upload's limit, or the archives are over the client's whole byte
-        quota or over the store's size. Only then does it reserve, so QUOTA_EXCEEDED and STORE_FULL, which a later
-        retry may pass, come last. A request repeated with the same idempotency key gets the first response again. The
-        409 means IDEMPOTENCY_KEY_IN_USE. The 422 means IDEMPOTENCY_KEY_REUSED, SCORING_METHOD_UNKNOWN,
-        HOST_NOT_ALLOWED, IMAGE_NOT_ALLOWED, LIMIT_TOO_HIGH or ARCHIVE_TOO_LARGE. The 429 means RATE_LIMITED or
-        QUOTA_EXCEEDED. The 503 means STORE_FULL.
+        ARCHIVE_TOO_LARGE. That's an archive's size over the upload's limit, or the score's archives together over the
+        client's whole byte quota or over the store's size. Only then does it reserve, so QUOTA_EXCEEDED and
+        STORE_FULL, which a later retry may pass, come last. A request repeated with the same idempotency key gets the
+        first response again. The 409 means IDEMPOTENCY_KEY_IN_USE. The 422 means IDEMPOTENCY_KEY_REUSED,
+        SCORING_METHOD_UNKNOWN, HOST_NOT_ALLOWED, IMAGE_NOT_ALLOWED, LIMIT_TOO_HIGH or ARCHIVE_TOO_LARGE. The 429
+        means RATE_LIMITED or QUOTA_EXCEEDED. The 503 means STORE_FULL.
       parameters:
         - $ref: '#/components/parameters/ChecksVersion'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -310,25 +311,27 @@ paths:
         or whose archives_due_at has passed when the upload starts, gets UPLOADS_CLOSED. An archive that already has
         an upload open gets UPLOAD_IN_PROGRESS. A client with more uploads open than its configured cap, 4 by default,
         gets RATE_LIMITED. An upload that started before archives_due_at must end within the configured time for one
-        upload, 10 minutes by default. Otherwise the checks component closes it. A score that still misses an archive
-        after archives_due_at, with no upload open, fails with INPUTS_NOT_RECEIVED. A Content-Length that differs from
-        the declared size gets DIGEST_MISMATCH before the body is read. A body longer or shorter than its declared
-        size gets DIGEST_MISMATCH. The checks component stops reading a body once it passes its declared size, and
-        never writes more than that. It checks the whole body's digest first, and reads the archive's entries only
-        after the digest matches. If the connection drops before the whole body arrives, or the body changes on the
-        way, the upload gets DIGEST_MISMATCH, which allows a retry. So only a body with the declared digest can get
-        ARCHIVE_REFUSED. Each entry must follow the sandbox API's rules for an archive, within the configured unpacked
-        size and number of entries. The checks component stops reading the archive once it passes either limit, and
-        refuses it. Check files also stay within the read-only files' 100,000 entries. Before archives_due_at, a
-        DIGEST_MISMATCH keeps the score PENDING, so the client may send the archive again. A refused archive fails the
-        score at once, with ARCHIVE_REFUSED, because no other archive can match its digest. The checks component keeps
-        an archive only if the score still takes it when the write ends. So an upload that ends after a cancel keeps
-        nothing. The 400 means INVALID_REQUEST, UNSUPPORTED_VERSION, DIGEST_MISMATCH, ARCHIVE_REFUSED or
-        SCORE_NEEDS_NEWER_VERSION. The 409 means UPLOADS_CLOSED or UPLOAD_IN_PROGRESS. The 422 means
-        ARCHIVE_NOT_DECLARED. The 429 means RATE_LIMITED. The score's creation reserved the archive's bytes, so an
-        upload never gets QUOTA_EXCEEDED or STORE_FULL. An upload whose write fails gets a 500, and the score stays
-        PENDING, so a retry before archives_due_at may still succeed. The upload's 413 comes only when the operator
-        has lowered the upload's limit since the score was created.
+        upload, 10 minutes by default. If it doesn't end in time, the checks component closes it. A score that still
+        misses an archive after archives_due_at, with no upload open, fails with INPUTS_NOT_RECEIVED. A Content-Length
+        that differs from the declared size gets DIGEST_MISMATCH before the body is read. A body longer or shorter
+        than its declared size gets DIGEST_MISMATCH. The checks component stops reading a body once it passes its
+        declared size, and never writes more than that. It checks the whole body's digest first, and checks the
+        archive's entries only after the digest matches. So only a body with the declared digest can get
+        ARCHIVE_REFUSED. A whole body that differs from the declared archive gets DIGEST_MISMATCH. If the connection
+        drops before the whole body arrives, no answer reaches the client, and the checks component keeps nothing.
+        Until the checks component notices the drop, a retry gets UPLOAD_IN_PROGRESS. Each entry must follow the
+        sandbox API's rules for an archive, within the configured unpacked size and number of entries. The checks
+        component stops reading the archive once it passes either limit, and refuses it. Check files also stay within
+        the read-only files' 100,000 entries. Before archives_due_at, a DIGEST_MISMATCH or a dropped upload keeps the
+        score PENDING, so the client may send the archive again. A refused archive fails the score at once, with
+        ARCHIVE_REFUSED, because no other archive can match its digest. The checks component keeps an archive only if
+        the score still takes it when the write ends. So an upload still open at a cancel keeps nothing. The 400 means
+        INVALID_REQUEST, UNSUPPORTED_VERSION, DIGEST_MISMATCH, ARCHIVE_REFUSED or SCORE_NEEDS_NEWER_VERSION. The 409
+        means UPLOADS_CLOSED or UPLOAD_IN_PROGRESS. The 422 means ARCHIVE_NOT_DECLARED. The 429 means RATE_LIMITED.
+        The score's creation reserved the archive's bytes, so an upload never gets QUOTA_EXCEEDED or STORE_FULL. An
+        upload whose write fails gets a 500, and the score stays PENDING, so a retry before archives_due_at may still
+        succeed. The upload's 413 comes only when the operator has lowered the upload's limit since the score was
+        created.
       parameters:
         - $ref: '#/components/parameters/ChecksVersion'
         - $ref: '#/components/parameters/ReprDigest'
@@ -526,8 +529,8 @@ components:
       type: string
       description: >-
         An image's name, pinned by its digest, as the OCI distribution specification writes a reference. Its first
-        part is its registry: a host that holds a `.` or a `:` and a port, or `localhost`. That's how Docker tells a
-        registry from a Docker Hub namespace. So a reference without a registry gets INVALID_REQUEST, instead of a
+        part is its registry: a host with a `.`, a host with a `:` and a port, or `localhost`. That's how Docker tells
+        a registry from a Docker Hub namespace. So a reference without a registry gets INVALID_REQUEST, instead of a
         pull from Docker Hub. Its registry must be within the operator's configured ceiling of registries
       pattern: "^(localhost(:[0-9]+)?\
         |[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)+(:[0-9]+)?\
@@ -609,10 +612,10 @@ components:
         component's configured default. The operator configures a maximum for each limit and for the time limit. A
         value above its maximum gets LIMIT_TOO_HIGH, which names the field. A limit without a configured maximum takes
         its default as its maximum. The checks component refuses to start when a default is above its maximum. The
-        checks component sets the disk and the sandbox's own time limit. The disk counts each archive that the check's
-        sandbox gets at its declared size plus its unpacked size. The sandbox API counts an uploaded archive the same
-        way. A configured working space, 2 GiB by default, comes on top. The sandbox's own time limit is the check's
-        time limit plus a configured setup time, 5 minutes by default
+        checks component sets the disk and the sandbox's own time limit. For each archive that the check's sandbox
+        gets, the disk counts its declared size plus its unpacked size. The sandbox API counts an uploaded archive the
+        same way. A configured working space, 2 GiB by default, comes on top. The sandbox's own time limit is the
+        check's time limit plus a configured setup time, 5 minutes by default
       properties:
         cpus:
           $ref: '#/components/schemas/Cpus'
@@ -1383,8 +1386,8 @@ components:
         RATE_LIMITED: the caller sends requests too fast, or has too many waits or uploads open. A request with a
         working key counts only against that key. Requests without a working key share one limit of their own, so a
         key guesser can't slow a client. QUOTA_EXCEEDED: a new score would pass one of the client's two configured
-        quotas, on unfinished scores or on bytes of declared archives. It may succeed later. Archives that the whole
-        quota can't hold get ARCHIVE_TOO_LARGE instead
+        quotas, on unfinished scores or on bytes of declared archives. A later retry may pass. Archives that the whole
+        byte quota can't hold get ARCHIVE_TOO_LARGE instead
       headers:
         Retry-After:
           $ref: '#/components/headers/RetryAfter'
