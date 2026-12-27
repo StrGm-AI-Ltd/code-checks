@@ -257,13 +257,13 @@ paths:
       summary: Check a score's request without creating the score
       description: >-
         Checks a score's request as createScore would, and creates and reserves nothing. So a client learns before an
-        agent's run whether the checks component would refuse the request, and a job that can't run stops before it
-        starts. A request that passes every check gets 204. The 400 means INVALID_REQUEST or UNSUPPORTED_VERSION. The
-        422 means SCORING_METHOD_UNKNOWN, HOST_NOT_ALLOWED, IMAGE_NOT_ALLOWED, LIMIT_TOO_HIGH or ARCHIVE_TOO_LARGE,
-        with the `field` that createScore would name. QUOTA_EXCEEDED and STORE_FULL depend on the moment, so only
-        createScore sends them. The operator may change a ceiling or a maximum after the check, and each sandbox start
-        checks the ceilings again. So a 204 doesn't promise that all the score's checks run. The 429 means
-        RATE_LIMITED.
+        agent's run whether the checks component would refuse the request at that moment. A client such as ACE then
+        stops that job before it starts. A request that passes every check gets 204. The 400 means INVALID_REQUEST or
+        UNSUPPORTED_VERSION. The 422 means SCORING_METHOD_UNKNOWN, HOST_NOT_ALLOWED, IMAGE_NOT_ALLOWED, LIMIT_TOO_HIGH
+        or ARCHIVE_TOO_LARGE, with the `field` that createScore would name. QUOTA_EXCEEDED and STORE_FULL depend on
+        the moment, so only createScore sends them. The operator may change a ceiling or a maximum after the check,
+        and each sandbox start checks the ceilings again. So a 204 doesn't promise that all the score's checks run.
+        The 429 means RATE_LIMITED.
       parameters:
         - $ref: '#/components/parameters/ChecksVersion'
       requestBody:
