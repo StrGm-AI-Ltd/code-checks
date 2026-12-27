@@ -35,12 +35,14 @@ info:
     service key for that API. The checks component puts none of its keys in a check's sandbox. A client puts no
     credential in a check's command, check files or final workspace, because anything there can come back in the output.
     A check's sandbox starts from the check's image, pinned by its digest: the SHA-256 hash that names the image's exact
-    content. The image's registry must be within the operator's configured ceiling of registries. The final workspace is
-    at `/workspace`. A check that asks for the check files gets them at `/read-only`, placed before any command, where
-    no process in the sandbox can change them. A check that doesn't ask gets none. Its network is closed, unless its own
+    content. The image's registry must be within the operator's configured ceiling of registries, which follows the
+    hosts' rules below. Without that ceiling, no check starts. An entry matches a registry exactly, as OCI reads an
+    image reference. A check whose image's registry is outside it gets IMAGE_NOT_ALLOWED. The final workspace is at
+    `/workspace`. A check that asks for the check files gets them at `/read-only`, placed before any command, where no
+    process in the sandbox can change them. A check that doesn't ask gets none. Its network is closed, unless its own
     allowlist (the hosts that the check may reach) names some. So a host that one check needs opens to another check
     only if that check names it too. An allowlist names hosts only, within the operator's configured ceiling. Without a
-    ceiling, no check reaches any host. A malformed entry in the ceiling stops the checks component from starting. A
+    ceiling, no check reaches any host. A malformed entry in either ceiling stops the checks component from starting. A
     rule's host is within the ceiling only when an entry names it exactly. A rule never names the host machine or a
     loopback address (the machine's own). It never names a link-local, private, multicast or unspecified address, or a
     name made only of digits. The sandbox API resolves each name and checks each connection, so this promise also needs
@@ -49,17 +51,24 @@ info:
 
     **Running checks.** A score runs at most a configured number of checks at once. A client runs at most a configured
     number of scores at once. A score that has its archives but no room waits PENDING, in the order that scores became
-    ready. After a configured time without room, it fails with NO_CAPACITY. While the sandbox API answers 503, a check
-    waits for its sandbox, in the order that checks asked. After a configured time, the check is NOT_ATTEMPTED, with
-    NO_CAPACITY. A command's time limit starts when its command starts. The checks component removes a check's sandbox
-    once its outcome is recorded, and tries again until that succeeds. At startup, it removes every sandbox of its own
-    that isn't removed yet, which needs one checks component per service key. Then it runs each RUNNING score's
-    unfinished checks again, and an outcome already recorded stays. Each PENDING score keeps its deadline for its
-    archives, and a removed client's unfinished scores end CANCELED. Each time that it starts a check's sandbox, it
-    checks the check's allowlist against the current ceiling. A rule now outside the ceiling makes the check
-    NOT_ATTEMPTED, with SANDBOX_FAILURE. A score's scoring method is pinned by its digest when the score is created. A
-    score's archives are deleted when the score ends, and only their digests and declared sizes stay, with what a FULL
-    check's evidence quotes from them.
+    ready. It records when it got its archives. After a configured time without room from then, it fails with
+    NO_CAPACITY. While the sandbox API answers 503 with NO_CAPACITY, a check waits for its sandbox, in the order that
+    checks asked, and records when it started to wait. After a configured time from then, the check is NOT_ATTEMPTED,
+    with NO_CAPACITY. A 503 with RUNTIME_UNAVAILABLE, or a sandbox API that doesn't answer, ends in SANDBOX_FAILURE
+    after the same wait. A command's time limit starts when its command starts. Each attempt to create a check's sandbox
+    has an idempotency key of its own, which the checks component records before the call, so a lost answer leaves no
+    sandbox that it can't find. It removes a check's sandbox once its outcome is recorded. It tries again, backing off
+    up to a configured cap, until the removal succeeds or the sandbox API answers 404. On a configured schedule, and at
+    startup, it removes every sandbox of its own that isn't removed yet, which needs one checks component per service
+    key. At startup, it then runs each RUNNING score's unfinished checks again, and an outcome already recorded stays.
+    Each PENDING score keeps its deadline for its archives. The waits for room and for a sandbox continue from the times
+    that they recorded. A removed client's unfinished scores end CANCELED, with the cancel reason CLIENT_REMOVED. Its
+    ended scores are deleted at startup, so a later client of the same name can't read them. Each time that it starts a
+    check's sandbox, it checks the check's image and allowlist against the current ceilings. A check that they no longer
+    allow is NOT_ATTEMPTED, with CHECK_NOT_RUNNABLE, and so is a check whose program isn't in its image. A program whose
+    path starts with `/workspace/` is the final workspace's fault, so its check is FAILED instead. A score's scoring
+    method is pinned by its digest when the score is created. A score's archives are deleted when the score ends, and
+    only their digests and declared sizes stay, with what a FULL check's evidence quotes from them.
 
 
     **The store for archives.** The store's size is configured, 100 GiB by default, on a volume that only the checks
@@ -86,11 +95,12 @@ info:
     it. Without the held-out tests' names and values, the user can't fit the agent to them.
 
 
-    **Versions.** Each request names, in its `Checks-Version` header, the minor version that its client was built
-    for, such as `1.0`. The checks component answers in that version, and sends no enum value or property that a
-    newer version added. A version that the checks component doesn't support gets a 400 that lists the supported
-    ones. A score records the minor version that created it. A request for that score under an older version gets
-    SCORE_NEEDS_NEWER_VERSION, never a score with parts left out.
+    **Versions.** Each request names, in its `Checks-Version` header, the minor version that its client was built for,
+    such as `1.0`. The checks component answers in that version, and sends no enum value or property that a newer
+    version added. A version that the checks component doesn't support gets a 400 that lists the supported ones. A score
+    records the minor version that created it. A request for that score under an older version gets
+    SCORE_NEEDS_NEWER_VERSION, never a score with parts left out. So does a cancel or an upload of that score, before
+    anything changes. A list still shows that score's summary, whose fields every version has.
 
 
     **Evolution.** The checks component refuses a request field that it doesn't know, with a 400 that names the field.
@@ -130,8 +140,8 @@ paths:
         limit, or archives over the client's whole byte quota or over the store's size. Only then does it reserve, so
         QUOTA_EXCEEDED and STORE_FULL, which a later retry may pass, come last. A request repeated with the same
         idempotency key gets the first response again. The 409 means IDEMPOTENCY_KEY_IN_USE. The 422 means
-        IDEMPOTENCY_KEY_REUSED, SCORING_METHOD_UNKNOWN, HOST_NOT_ALLOWED or ARCHIVE_TOO_LARGE. The 429 means
-        RATE_LIMITED or QUOTA_EXCEEDED. The 503 means STORE_FULL.
+        IDEMPOTENCY_KEY_REUSED, SCORING_METHOD_UNKNOWN, HOST_NOT_ALLOWED, IMAGE_NOT_ALLOWED, LIMIT_TOO_HIGH or
+        ARCHIVE_TOO_LARGE. The 429 means RATE_LIMITED or QUOTA_EXCEEDED. The 503 means STORE_FULL.
       parameters:
         - $ref: '#/components/parameters/ChecksVersion'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -260,20 +270,25 @@ paths:
       summary: Upload one of the score's archives
       description: >-
         The body is a gzip-compressed tar archive. It must match the digest and the size that the score's request
-        declared for that kind of archive. A body longer or shorter than its declared size gets DIGEST_MISMATCH. The
-        checks component stops reading a body once it passes its declared size, and never writes more than that. A
-        Content-Length that differs from the declared size gets DIGEST_MISMATCH before the body is read. The checks
-        component checks every entry while it unpacks the archive. Each entry must follow the sandbox API's rules for an
-        archive, within the configured unpacked size and number of entries. Check files also stay within the read-only
-        files' 100,000 entries. A DIGEST_MISMATCH keeps the score PENDING, so the client may send the archive again. A
-        refused archive fails the score at once, with ARCHIVE_REFUSED, because no other archive can match its digest. A
-        repeat with an archive that the score already has succeeds, and changes nothing. An upload after the score's
-        archives_due_at gets SCORE_NOT_PENDING. Another client's score answers 404, before the checks component reads
-        the body. The 400 means INVALID_REQUEST, DIGEST_MISMATCH or ARCHIVE_REFUSED. The 409 means SCORE_NOT_PENDING.
-        The 422 means ARCHIVE_NOT_DECLARED. The 429 means RATE_LIMITED. The score's creation reserved the archive's
-        bytes, so an upload never gets QUOTA_EXCEEDED or STORE_FULL. An upload whose write fails gets a 500, and the
-        score stays PENDING, so a retry may still succeed. The upload's 413 comes only when the operator has lowered the
-        upload's limit since the score was created.
+        declared for that kind of archive. Answers that the score's state decides come before the body is read. Another
+        client's score answers 404. A score that a newer minor version created gets SCORE_NEEDS_NEWER_VERSION. An
+        archive that the score didn't declare gets ARCHIVE_NOT_DECLARED. A score that has ended, or whose
+        archives_due_at has passed when the upload starts, gets SCORE_NOT_PENDING. An upload that started before
+        archives_due_at may finish after it. A Content-Length that differs from the declared size gets DIGEST_MISMATCH
+        before the body is read. A body longer or shorter than its declared size gets DIGEST_MISMATCH. The checks
+        component stops reading a body once it passes its declared size, and never writes more than that. It checks the
+        whole body's digest first, and only then the archive's entries. So only a body that matched its digest can be
+        refused, and a cut upload keeps its retry. Each entry must follow the sandbox API's rules for an archive, within
+        the configured unpacked size and number of entries. Check files also stay within the read-only files' 100,000
+        entries. A DIGEST_MISMATCH keeps the score PENDING, so the client may send the archive again. A refused archive
+        fails the score at once, with ARCHIVE_REFUSED, because no other archive can match its digest. A repeat with an
+        archive that the score already has succeeds, and changes nothing. A client has at most a configured number of
+        uploads open at once, 4 by default. The 400 means INVALID_REQUEST, DIGEST_MISMATCH, ARCHIVE_REFUSED or
+        SCORE_NEEDS_NEWER_VERSION. The 409 means SCORE_NOT_PENDING. The 422 means ARCHIVE_NOT_DECLARED. The 429 means
+        RATE_LIMITED, which also covers an upload over the cap. The score's creation reserved the archive's bytes, so an
+        upload never gets QUOTA_EXCEEDED or STORE_FULL. An upload whose write fails gets a 500, and the score stays
+        PENDING, so a retry may still succeed. The upload's 413 comes only when the operator has lowered the upload's
+        limit since the score was created.
       parameters:
         - $ref: '#/components/parameters/ChecksVersion'
         - $ref: '#/components/parameters/ReprDigest'
@@ -313,9 +328,11 @@ paths:
       operationId: cancelScore
       summary: Cancel a score
       description: >-
-        A PENDING or RUNNING score ends CANCELED. Its running checks stop, and each check without an outcome ends
-        NOT_ATTEMPTED, with the reason CANCELED. A score that has already ended stays as it ended, and the request
-        succeeds too. Another client's score answers 404.
+        A PENDING or RUNNING score ends CANCELED, with the cancel reason CLIENT. A RUNNING score's checks stop, and each
+        check without an outcome ends NOT_ATTEMPTED, with the reason CANCELED. A score canceled while PENDING has no
+        outcomes. A score that has already ended stays as it ended, and the request succeeds too. A score that a newer
+        minor version created gets SCORE_NEEDS_NEWER_VERSION, before anything changes. Another client's score answers
+        404. The 400 means INVALID_REQUEST, UNSUPPORTED_VERSION or SCORE_NEEDS_NEWER_VERSION.
       parameters:
         - $ref: '#/components/parameters/ChecksVersion'
       responses:
@@ -496,7 +513,7 @@ components:
       type: integer
       description: >-
         How long the check's command may run, from when the command starts. At most the sandbox API's limit for one
-        command
+        command, and the operator's configured maximum, or the request gets LIMIT_TOO_HIGH
       minimum: 1
       maximum: 172800
       example: 900
@@ -542,7 +559,10 @@ components:
       additionalProperties: false
       description: >-
         The limits that a check asks for, with the sandbox API's bounds. A limit that it leaves out takes the checks
-        component's configured default. The disk follows from the archives' unpacked size
+        component's configured default. The operator configures a maximum for each limit, and a limit above it gets
+        LIMIT_TOO_HIGH, which names the field. The checks component sets the rest. The disk is the archives' unpacked
+        size plus a configured working space, 2 GiB by default. The sandbox's own time limit is the check's time limit
+        plus a configured setup time, 5 minutes by default
       properties:
         cpus:
           $ref: '#/components/schemas/Cpus'
@@ -577,9 +597,9 @@ components:
       type: object
       nullable: true
       description: >-
-        The limits that the sandbox API applied to a check's sandbox, with the defaults filled in. Null when no sandbox
-        started
-      required: [cpus, memory_bytes, disk_bytes, max_processes]
+        The limits that the sandbox API applied to a check's sandbox, with the defaults filled in, and the sandbox's own
+        time limit. Null when no sandbox started
+      required: [cpus, memory_bytes, disk_bytes, max_processes, sandbox_time_limit_seconds]
       properties:
         cpus:
           type: number
@@ -591,6 +611,9 @@ components:
           format: int64
         max_processes:
           type: integer
+        sandbox_time_limit_seconds:
+          type: integer
+          description: The check's time limit plus the configured setup time
     CheckRequest:
       type: object
       additionalProperties: false
@@ -787,7 +810,8 @@ components:
       additionalProperties: false
       description: >-
         What to score and how. Each check's id is unique in the request, or the checks component refuses the request
-        with INVALID_REQUEST
+        with INVALID_REQUEST. A check may ask for check files only in a score that declares them, and declared check
+        files need a check that asks for them. Either mismatch gets INVALID_REQUEST, with the field
       required: [correlation_id, scoring_method, checks, archives]
       properties:
         correlation_id:
@@ -822,6 +846,16 @@ components:
       nullable: true
       description: A ScoreFailureReason, or null
       enum: [INPUTS_NOT_RECEIVED, ARCHIVE_REFUSED, NO_CAPACITY, INTERNAL_ERROR, null]
+    CancelReason:
+      type: string
+      description: >-
+        Why a score was CANCELED. CLIENT: its client canceled it. CLIENT_REMOVED: the operator removed its client
+      enum: [CLIENT, CLIENT_REMOVED]
+    NullableCancelReason:
+      type: string
+      nullable: true
+      description: A CancelReason, or null
+      enum: [CLIENT, CLIENT_REMOVED, null]
     ArchiveKind:
       type: string
       description: One of a score's archives
@@ -835,15 +869,17 @@ components:
     NotAttemptedReason:
       type: string
       description: >-
-        Why a check wasn't attempted. SANDBOX_FAILURE: the sandbox API couldn't run the check, or it lost the sandbox.
-        IMAGE_UNAVAILABLE: the check's image couldn't be pulled. NO_CAPACITY: no sandbox within the configured time.
-        CANCELED: the client canceled the score
-      enum: [SANDBOX_FAILURE, IMAGE_UNAVAILABLE, NO_CAPACITY, CANCELED]
+        Why a check wasn't attempted. SANDBOX_FAILURE: the sandbox API couldn't run the check, lost the sandbox,
+        answered 503 with RUNTIME_UNAVAILABLE, or didn't answer within the configured wait. IMAGE_UNAVAILABLE: the
+        check's image couldn't be pulled. NO_CAPACITY: no sandbox within the configured time. CHECK_NOT_RUNNABLE: the
+        check can't run as written on this machine. Its program isn't in its image, or the ceilings no longer allow its
+        image or a host of its allowlist. CANCELED: the client canceled the score
+      enum: [SANDBOX_FAILURE, IMAGE_UNAVAILABLE, NO_CAPACITY, CHECK_NOT_RUNNABLE, CANCELED]
     NullableNotAttemptedReason:
       type: string
       nullable: true
       description: A NotAttemptedReason, or null
-      enum: [SANDBOX_FAILURE, IMAGE_UNAVAILABLE, NO_CAPACITY, CANCELED, null]
+      enum: [SANDBOX_FAILURE, IMAGE_UNAVAILABLE, NO_CAPACITY, CHECK_NOT_RUNNABLE, CANCELED, null]
     CommandState:
       type: string
       description: >-
@@ -950,6 +986,8 @@ components:
           $ref: '#/components/schemas/ScoreState'
         failure_reason:
           $ref: '#/components/schemas/NullableScoreFailureReason'
+        cancel_reason:
+          $ref: '#/components/schemas/NullableCancelReason'
         checks:
           type: array
           items:
@@ -963,6 +1001,13 @@ components:
           format: date-time
           nullable: true
           description: When the declared archives must have arrived. Null once every declared archive has arrived
+        archives_received_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: >-
+            When the last declared archive arrived. The wait for room counts from then, across restarts. Null until
+            then
         awaiting_archives:
           type: array
           description: >-
@@ -1053,6 +1098,8 @@ components:
         - IDEMPOTENCY_KEY_REUSED
         - SCORING_METHOD_UNKNOWN
         - HOST_NOT_ALLOWED
+        - IMAGE_NOT_ALLOWED
+        - LIMIT_TOO_HIGH
         - ARCHIVE_NOT_DECLARED
         - ARCHIVE_TOO_LARGE
         - SCORE_NEEDS_NEWER_VERSION
@@ -1170,7 +1217,8 @@ components:
     Conflict:
       description: >-
         The request can't be taken now. IDEMPOTENCY_KEY_IN_USE: a request with the same idempotency key hasn't finished
-        yet. SCORE_NOT_PENDING: the score has left PENDING, so it takes no other archive.
+        yet. SCORE_NOT_PENDING: the score has left PENDING, or its archives were due before the upload started, so it
+        takes no other archive.
       content:
         application/problem+json:
           schema:
@@ -1184,9 +1232,11 @@ components:
       description: >-
         The request is valid, but the checks component can't do what it asks. IDEMPOTENCY_KEY_REUSED: the idempotency
         key came before with another body. SCORING_METHOD_UNKNOWN: no installed scoring method has that name and
-        version. HOST_NOT_ALLOWED: a check's allowlist names a host that the check may not reach. ARCHIVE_NOT_DECLARED:
-        the score's request declared no such archive. ARCHIVE_TOO_LARGE: a declared size passes a limit that no wait can
-        change, which `limit_bytes` gives and `field` names.
+        version. HOST_NOT_ALLOWED: a check's allowlist names a host that the check may not reach. IMAGE_NOT_ALLOWED: a
+        check's image comes from a registry outside the operator's ceiling. LIMIT_TOO_HIGH: a check asks for more than
+        the operator's configured maximum, which `field` names. ARCHIVE_NOT_DECLARED: the score's request declared no
+        such archive. ARCHIVE_TOO_LARGE: a declared size passes a limit that no wait can change, which `limit_bytes`
+        gives and `field` names.
       content:
         application/problem+json:
           schema:
@@ -1198,6 +1248,10 @@ components:
               $ref: '#/components/examples/ScoringMethodUnknownProblem'
             hostNotAllowed:
               $ref: '#/components/examples/HostNotAllowedProblem'
+            imageNotAllowed:
+              $ref: '#/components/examples/ImageNotAllowedProblem'
+            limitTooHigh:
+              $ref: '#/components/examples/LimitTooHighProblem'
             archiveNotDeclared:
               $ref: '#/components/examples/ArchiveNotDeclaredProblem'
             archiveTooLarge:
@@ -1346,6 +1400,7 @@ components:
         client: ace-core
         api_version: '1.0'
         state: PENDING
+        cancel_reason: null
         failure_reason: null
         checks:
           - check_id: builds
@@ -1393,6 +1448,7 @@ components:
           version: 1.0.0
           content_digest: sha256:2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d0f2a4c6e8b1d3f
         archives_due_at: '2026-12-25T10:10:00Z'
+        archives_received_at: null
         awaiting_archives: [FINAL_WORKSPACE, CHECK_FILES]
         check_outcomes: []
         all_checks_attempted: null
@@ -1407,6 +1463,7 @@ components:
         client: ace-core
         api_version: '1.0'
         state: COMPUTED
+        cancel_reason: null
         failure_reason: null
         checks:
           - check_id: builds
@@ -1454,6 +1511,7 @@ components:
           version: 1.0.0
           content_digest: sha256:2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d0f2a4c6e8b1d3f
         archives_due_at: null
+        archives_received_at: '2026-12-25T10:00:40Z'
         awaiting_archives: []
         check_outcomes:
           - check_id: builds
@@ -1466,6 +1524,7 @@ components:
               memory_bytes: 2147483648
               disk_bytes: 10737418240
               max_processes: 256
+              sandbox_time_limit_seconds: 1200
             resolved_image_digest: sha256:8e2a4c6b0d1f3a5c7e9b2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a2c
             evidence:
               command_state: EXITED
@@ -1489,6 +1548,7 @@ components:
               memory_bytes: 2147483648
               disk_bytes: 10737418240
               max_processes: 256
+              sandbox_time_limit_seconds: 1200
             resolved_image_digest: sha256:8e2a4c6b0d1f3a5c7e9b2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a2c
             evidence:
               command_state: EXITED
@@ -1511,6 +1571,7 @@ components:
               memory_bytes: 4294967296
               disk_bytes: 10737418240
               max_processes: 256
+              sandbox_time_limit_seconds: 1200
             resolved_image_digest: sha256:8e2a4c6b0d1f3a5c7e9b2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a2c
             evidence: null
         all_checks_attempted: true
@@ -1525,6 +1586,7 @@ components:
         client: ace-core
         api_version: '1.0'
         state: CANCELED
+        cancel_reason: CLIENT
         failure_reason: null
         checks:
           - check_id: unit-tests
@@ -1548,6 +1610,7 @@ components:
           version: 1.0.0
           content_digest: sha256:2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d0f2a4c6e8b1d3f
         archives_due_at: null
+        archives_received_at: '2026-12-25T10:00:40Z'
         awaiting_archives: []
         check_outcomes:
           - check_id: unit-tests
@@ -1560,6 +1623,7 @@ components:
               memory_bytes: 2147483648
               disk_bytes: 10737418240
               max_processes: 256
+              sandbox_time_limit_seconds: 1200
             resolved_image_digest: sha256:8e2a4c6b0d1f3a5c7e9b2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a2c
             evidence: null
         all_checks_attempted: null
@@ -1574,6 +1638,7 @@ components:
         client: ace-core
         api_version: '1.0'
         state: FAILED
+        cancel_reason: null
         failure_reason: INPUTS_NOT_RECEIVED
         checks:
           - check_id: unit-tests
@@ -1597,6 +1662,7 @@ components:
           version: 1.0.0
           content_digest: sha256:2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d0f2a4c6e8b1d3f
         archives_due_at: '2026-12-25T10:10:00Z'
+        archives_received_at: null
         awaiting_archives: [FINAL_WORKSPACE]
         check_outcomes: []
         all_checks_attempted: null
@@ -1677,6 +1743,24 @@ components:
         detail: 10.0.0.5 is a private address
         code: HOST_NOT_ALLOWED
         field: checks[2].allowlist[0].host
+    ImageNotAllowedProblem:
+      summary: A check's image from a registry outside the ceiling
+      value:
+        type: tag:strgm-ai.com,2026:code-checks:problem:image-not-allowed
+        title: The check's image comes from a registry outside the ceiling
+        status: 422
+        detail: registry.example.org isn't in the operator's ceiling of registries
+        code: IMAGE_NOT_ALLOWED
+        field: checks[0].image
+    LimitTooHighProblem:
+      summary: A check that asks for more memory than the operator allows
+      value:
+        type: tag:strgm-ai.com,2026:code-checks:problem:limit-too-high
+        title: A limit is above the operator's maximum
+        status: 422
+        detail: The configured maximum is 8589934592 bytes
+        code: LIMIT_TOO_HIGH
+        field: checks[1].limits.memory_bytes
     ArchiveNotDeclaredProblem:
       summary: Golden results for a score that declared none
       value:

@@ -35,8 +35,9 @@ component.
 ### score-needs-newer-version
 
 Code `SCORE_NEEDS_NEWER_VERSION`. A newer minor version created the score, and the request names an older one. The
-checks component never leaves out what the older version doesn't know, because the score would then mislead. Send the
-version that `detail` names, or a newer one.
+checks component never leaves out what the older version doesn't know, because the score would then mislead. A read,
+a cancel and an upload of that score all get it, before anything changes. A list still shows the score's summary,
+whose fields every version has. Send the version that `detail` names, or a newer one.
 
 ### digest-mismatch
 
@@ -97,8 +98,8 @@ Code `IDEMPOTENCY_KEY_IN_USE`. A request with the same idempotency key hasn't fi
 
 ### score-not-pending
 
-Code `SCORE_NOT_PENDING`. The score has left PENDING, so it takes no other archive. A repeat of an archive that it
-already has succeeds instead.
+Code `SCORE_NOT_PENDING`. The score has left PENDING, or its archives were due before the upload started, so it takes no
+other archive. A repeat of an archive that it already has succeeds instead.
 
 ## 413: too large
 
@@ -125,6 +126,17 @@ reach. That's the host machine, a loopback address (the machine's own), a link-l
 address, or a name made only of digits. It's also any host that no entry of the operator's configured ceiling names
 exactly. Without a ceiling, no host is allowed. `field` names the rule.
 
+### image-not-allowed
+
+Code `IMAGE_NOT_ALLOWED`. A check's image comes from a registry that no entry of the operator's configured ceiling of
+registries names exactly, as OCI reads an image reference. Without that ceiling, no check starts. `field` names the
+check's image.
+
+### limit-too-high
+
+Code `LIMIT_TOO_HIGH`. A check asks for more than the operator's configured maximum: a limit or its time limit.
+`field` names it, and the detail gives the maximum.
+
 ### archive-not-declared
 
 Code `ARCHIVE_NOT_DECLARED`. The score's request declared no such archive, so the score doesn't take it.
@@ -139,9 +151,10 @@ a score's archives over the client's whole byte quota or over the store's size. 
 
 ### rate-limited
 
-Code `RATE_LIMITED`. The caller sends requests too fast, or has more than 16 waits for a score open at once. A request
-with a working key counts only against that key. Requests without a working key share one limit of their own, so a key
-guesser can't slow a client. Try again after the seconds that the `Retry-After` header gives.
+Code `RATE_LIMITED`. The caller sends requests too fast, has more than 16 waits for a score open at once, or more
+uploads open than its cap, 4 by default. A request with a working key counts only against that key. Requests without a
+working key share one limit of their own, so a key guesser can't slow a client. Try again after the seconds that the
+`Retry-After` header gives.
 
 ### quota-exceeded
 
