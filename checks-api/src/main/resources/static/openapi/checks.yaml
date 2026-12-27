@@ -27,8 +27,9 @@ info:
     component refuses to start if a client has no hash, a hash is malformed, or two clients share one. Removing a hash
     ends its key at the next restart. A client is its configured name and the hashes that it last started with. So a
     renamed client is a new client, without its old scores. A name whose configured hashes share none of the hashes
-    that it last started with is a new client too. That start deletes the old scores under the name, so a new party
-    never reads them. A rotation keeps one hash across each restart, so it keeps the scores. A score records its
+    that it last started with is a new client too. That start deletes the old scores under the name. A rotation keeps
+    one hash across each restart, so it keeps the scores. So while one hash carries over, the checks component can't
+    tell a new party from the old client, and the operator gives a new party only new hashes. A score records its
     client by that name, never by a key. A client reads, uploads to, lists and cancels only its own scores. Another
     client's score answers 404 before any other answer about that score, and before anything changes.
 
