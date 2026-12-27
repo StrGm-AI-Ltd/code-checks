@@ -1,5 +1,6 @@
 package com.strgmai.checks.api;
 
+import static com.strgmai.checks.api.model.CheckDisclosure.SUMMARY;
 import static com.strgmai.checks.api.model.ProblemCode.INVALID_REQUEST;
 import static com.strgmai.checks.api.model.CheckVerdict.NOT_ATTEMPTED;
 import static com.strgmai.checks.api.model.ProblemCode.UNKNOWN_DEFAULT_OPEN_API;
@@ -8,6 +9,8 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.Objects.requireNonNull;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.strgmai.checks.api.model.CheckRequest;
+import com.strgmai.checks.api.model.DeclaredArchive;
 import com.strgmai.checks.api.model.NotAttemptedReason;
 import com.strgmai.checks.api.model.Problem;
 import com.strgmai.checks.api.model.Score;
@@ -50,14 +53,33 @@ class ResponseEvolutionTest {
 
     private static final String ADDED_PROPERTY = "property_added_in_a_later_version";
 
+    private static final String BUILD_CHECK_ID = "builds";
+
+    private static final String HELD_OUT_CHECK_ID = "held-out-tests";
+
+    private static final String CHECK_REQUEST_WITHOUT_DEFAULTED_FIELDS = """
+            {
+              "check_id": "builds",
+              "name": "It builds",
+              "kind": "COMMAND",
+              "points": 10,
+              "time_limit_seconds": 900,
+              "image": "ghcr.io/strgm-ai/jdk21@sha256:5f0c2c4d8a1e9b7f3d6a0e2c4b8d1f7a9e3c5b0d2f4a6c8e1b3d5f7a9c0e2b4d",
+              "argv": ["gradle", "assemble", "--offline"]
+            }
+            """;
+
+    private static final long CHECK_FILES_SIZE_BYTES = 12288;
+
     @Test
     void springsConverterReadsTheExampleScoreWithWhatALaterVersionAdds() throws IOException {
         final var scoreJson = documentExample("ComputedScore");
         scoreJson.put(ADDED_PROPERTY, "any value");
-        final var heldOutOutcomeJson = (ObjectNode) scoreJson.get("check_outcomes").get(2);
+        final var heldOutOutcomeJson = outcomeJsonFor(scoreJson, HELD_OUT_CHECK_ID);
         heldOutOutcomeJson.put("verdict", "NOT_ATTEMPTED");
         heldOutOutcomeJson.put("not_attempted_reason", "REASON_FROM_A_LATER_VERSION");
-        ((ObjectNode) heldOutOutcomeJson.get("evidence")).put(ADDED_PROPERTY, "any value");
+        final var buildOutcomeJson = outcomeJsonFor(scoreJson, BUILD_CHECK_ID);
+        ((ObjectNode) buildOutcomeJson.get("evidence")).put(ADDED_PROPERTY, "any value");
         final var converter = new JacksonJsonHttpMessageConverter();
         final var inputMessage = jsonMessage(scoreJson.toString());
 
@@ -66,10 +88,30 @@ class ResponseEvolutionTest {
         assertThat(score.getState()).isEqualTo(COMPUTED);
         assertThat(score.getFailureReason()).isNull();
         assertThat(score.getTotalPercent()).isEqualTo(40.0);
-        final var heldOutOutcome = score.getCheckOutcomes().get(2);
+        final var heldOutOutcome = score.getCheckOutcomes()
+                .stream()
+                .filter(outcome -> outcome.getCheckId().equals(HELD_OUT_CHECK_ID))
+                .findFirst()
+                .orElseThrow();
         assertThat(heldOutOutcome.getVerdict()).isEqualTo(NOT_ATTEMPTED);
         assertThat(heldOutOutcome.getNotAttemptedReason())
                 .isEqualTo(NotAttemptedReason.UNKNOWN_DEFAULT_OPEN_API);
+        assertThat(score.getArchives().getCheckFiles())
+                .isInstanceOf(DeclaredArchive.class)
+                .extracting(DeclaredArchive::getSizeBytes)
+                .isEqualTo(CHECK_FILES_SIZE_BYTES);
+        assertThat(score.getArchives().getGoldenResults()).isNull();
+    }
+
+    @Test
+    void aCheckRequestWithoutItsDefaultedFieldsIsSummaryWithNoHosts() throws IOException {
+        final var converter = new JacksonJsonHttpMessageConverter();
+        final var inputMessage = jsonMessage(CHECK_REQUEST_WITHOUT_DEFAULTED_FIELDS);
+
+        final var checkRequest = (CheckRequest) converter.read(CheckRequest.class, inputMessage);
+
+        assertThat(checkRequest.getDisclosure()).isEqualTo(SUMMARY);
+        assertThat(checkRequest.getAllowlist()).isEmpty();
     }
 
     @Test
@@ -90,6 +132,17 @@ class ResponseEvolutionTest {
         final var problem = (Problem) converter.read(Problem.class, inputMessage);
 
         assertThat(problem.getCode()).isEqualTo(UNKNOWN_DEFAULT_OPEN_API);
+    }
+
+    private static ObjectNode outcomeJsonFor(final ObjectNode scoreJson, final String checkId) {
+        return scoreJson.get("check_outcomes")
+                .valueStream()
+                .filter(checkOutcomeJson -> checkOutcomeJson.get("check_id")
+                        .asString()
+                        .equals(checkId))
+                .map(ObjectNode.class::cast)
+                .findFirst()
+                .orElseThrow();
     }
 
     private static ObjectNode documentExample(final String exampleName) throws IOException {
