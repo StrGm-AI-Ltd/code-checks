@@ -174,7 +174,9 @@ paths:
         STORE_FULL, which a later retry may pass, come last. A request repeated with the same idempotency key gets the
         first response again. The 409 means IDEMPOTENCY_KEY_IN_USE. The 422 means IDEMPOTENCY_KEY_REUSED,
         SCORING_METHOD_UNKNOWN, HOST_NOT_ALLOWED, IMAGE_NOT_ALLOWED, LIMIT_TOO_HIGH or ARCHIVE_TOO_LARGE. The 429
-        means RATE_LIMITED or QUOTA_EXCEEDED. The 503 means STORE_FULL.
+        means RATE_LIMITED or QUOTA_EXCEEDED. The 503 means STORE_FULL. A client may validate the request first,
+        without creating anything, with validateScoreRequest. When a request breaks several rules, the answer names
+        one: the scoring method first, then each check in the request's order, then the archives.
       parameters:
         - $ref: '#/components/parameters/ChecksVersion'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -248,6 +250,57 @@ paths:
           $ref: '#/components/responses/NotAcceptable'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /scores/validate:
+    post:
+      tags: [Scores]
+      operationId: validateScoreRequest
+      summary: Validate a score's request without creating the score
+      description: >-
+        Validates a score's request as createScore would, but creates and reserves nothing. So before an
+        agent's run, a client learns whether the checks component would refuse the request at that moment. A
+        client such as ACE then stops that run before it starts. The body leaves out the final workspace,
+        which exists only after the run. It takes createScore's body limit, and the same configured ceilings
+        hold for every client. A request that passes every rule gets 204. A 204 covers only the checks
+        component's own rules at that moment, judged from the request and its configuration. The checks
+        component looks up no host and pulls no image. So createScore may still refuse the request if the
+        operator changes a setting first. A check may also end NOT_ATTEMPTED later: the sandbox API may refuse
+        a limit, or an image or its program may be missing. A refusal comes with the same problem details that
+        createScore would send, with the same `field`, and it reveals no more. When a request breaks several
+        rules, the answer names one: the scoring method first, then each check in the request's order, then
+        the archives. The 400 means INVALID_REQUEST or UNSUPPORTED_VERSION. The 422 means
+        SCORING_METHOD_UNKNOWN, HOST_NOT_ALLOWED, IMAGE_NOT_ALLOWED, LIMIT_TOO_HIGH or ARCHIVE_TOO_LARGE.
+        QUOTA_EXCEEDED and STORE_FULL depend on the moment, so only createScore sends them. The 429 means
+        RATE_LIMITED. A client accepts application/problem+json, since a refusal comes in that type.
+      parameters:
+        - $ref: '#/components/parameters/ChecksVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScoreValidationRequest'
+            examples:
+              javaTask:
+                $ref: '#/components/examples/JavaTaskValidationRequest'
+      responses:
+        '204':
+          description: The request passes the checks component's own rules now, apart from its quotas and free space
+        '400':
+          $ref: '#/components/responses/ValidationBadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ValidationUnprocessable'
+        '429':
+          $ref: '#/components/responses/ValidationTooManyRequests'
         '500':
           $ref: '#/components/responses/InternalError'
   /scores/{score_id}:
@@ -882,6 +935,35 @@ components:
             $ref: '#/components/schemas/CheckRequest'
         archives:
           $ref: '#/components/schemas/DeclaredArchivesRequest'
+    ScoreValidationRequest:
+      type: object
+      additionalProperties: false
+      description: >-
+        A score's request without its final workspace, for validateScoreRequest. The final workspace exists
+        only after the agent's run, so createScore judges it. A score request's other rules hold: each check's
+        id is unique, and check files need a check that asks for them, and the reverse
+      required: [scoring_method, checks]
+      properties:
+        scoring_method:
+          $ref: '#/components/schemas/ScoringMethodRequest'
+        checks:
+          type: array
+          description: At most 100 checks, as in a score's request
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/CheckRequest'
+        archives:
+          $ref: '#/components/schemas/ValidationArchivesRequest'
+    ValidationArchivesRequest:
+      type: object
+      additionalProperties: false
+      description: The archives that a validation judges before the run, by their kind
+      properties:
+        check_files:
+          $ref: '#/components/schemas/DeclaredArchiveRequest'
+        golden_results:
+          $ref: '#/components/schemas/DeclaredArchiveRequest'
     ScoreState:
       type: string
       description: >-
@@ -1401,6 +1483,54 @@ components:
               $ref: '#/components/examples/RateLimitedProblem'
             quotaExceeded:
               $ref: '#/components/examples/QuotaExceededProblem'
+    ValidationBadRequest:
+      description: >-
+        The validation's request is wrong. INVALID_REQUEST: the body breaks the document, as it would for
+        createScore, and `field` names what. UNSUPPORTED_VERSION: the checks component doesn't support the
+        version that the request names
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            unknownField:
+              $ref: '#/components/examples/UnknownFieldProblem'
+            unsupportedVersion:
+              $ref: '#/components/examples/UnsupportedVersionProblem'
+    ValidationUnprocessable:
+      description: >-
+        The request is valid, but createScore would refuse it now. The codes are SCORING_METHOD_UNKNOWN,
+        HOST_NOT_ALLOWED, IMAGE_NOT_ALLOWED, LIMIT_TOO_HIGH and ARCHIVE_TOO_LARGE. Each means what it means for
+        createScore, with the same `field`
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            scoringMethodUnknown:
+              $ref: '#/components/examples/ScoringMethodUnknownProblem'
+            hostNotAllowed:
+              $ref: '#/components/examples/HostNotAllowedProblem'
+            imageNotAllowed:
+              $ref: '#/components/examples/ImageNotAllowedProblem'
+            limitTooHigh:
+              $ref: '#/components/examples/LimitTooHighProblem'
+            archiveTooLarge:
+              $ref: '#/components/examples/ArchiveTooLargeProblem'
+    ValidationTooManyRequests:
+      description: >-
+        RATE_LIMITED: the caller sends requests too fast. A validation counts against the client's rate limit,
+        as any request does
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            rateLimited:
+              $ref: '#/components/examples/RateLimitedProblem'
     ServiceUnavailable:
       description: >-
         STORE_FULL: the store's volume has less free space than a new score's declared bytes need, although the
@@ -1473,6 +1603,44 @@ components:
           final_workspace:
             digest: sha256:5f8a3c1e9b7d2f4a6c8e0b1d3f5a7c9e2b4d6f8a0c1e3b5d7f9a1c3e5b7d9f0a
             size_bytes: 2418304
+          check_files:
+            digest: sha256:9c1e3a5b7d9f0b2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d
+            size_bytes: 12288
+    JavaTaskValidationRequest:
+      summary: The introduction's example, validated before the run, so with no final workspace
+      value:
+        scoring_method:
+          name: points-fraction
+          version: 1.0.0
+        checks:
+          - check_id: builds
+            name: It builds
+            kind: COMMAND
+            points: 10
+            time_limit_seconds: 900
+            image: ghcr.io/strgm-ai/jdk21@sha256:5f0c2c4d8a1e9b7f3d6a0e2c4b8d1f7a9e3c5b0d2f4a6c8e1b3d5f7a9c0e2b4d
+            argv: [gradle, assemble, --offline]
+            disclosure: FULL
+          - check_id: unit-tests
+            name: The unit tests pass
+            kind: COMMAND
+            points: 30
+            time_limit_seconds: 900
+            image: ghcr.io/strgm-ai/jdk21@sha256:5f0c2c4d8a1e9b7f3d6a0e2c4b8d1f7a9e3c5b0d2f4a6c8e1b3d5f7a9c0e2b4d
+            argv: [gradle, test, --offline]
+            disclosure: FULL
+          - check_id: held-out-tests
+            name: The held-out tests pass
+            kind: COMMAND
+            points: 60
+            time_limit_seconds: 900
+            image: ghcr.io/strgm-ai/jdk21@sha256:5f0c2c4d8a1e9b7f3d6a0e2c4b8d1f7a9e3c5b0d2f4a6c8e1b3d5f7a9c0e2b4d
+            argv: [gradle, test, --offline, -PheldOutTests=/read-only]
+            check_files: true
+            disclosure: SUMMARY
+            limits:
+              memory_bytes: 4294967296
+        archives:
           check_files:
             digest: sha256:9c1e3a5b7d9f0b2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d
             size_bytes: 12288
