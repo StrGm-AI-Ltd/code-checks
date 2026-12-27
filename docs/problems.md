@@ -109,7 +109,8 @@ other upload. A repeat of an archive that it already received succeeds instead.
 ### upload-in-progress
 
 Code `UPLOAD_IN_PROGRESS`. The archive already has an upload open, so one archive never takes more than its reserved
-bytes. Wait for that upload to end, then read the score to see whether the archive arrived.
+bytes. Wait for that upload to end, then read the score to see whether the archive arrived. An upload whose
+connection dropped ends at most the idle time after its last byte, 60 seconds by default.
 
 ## 413: too large
 

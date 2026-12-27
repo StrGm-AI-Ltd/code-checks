@@ -110,6 +110,11 @@ info:
     still has them.
 
 
+    **Stalled requests.** The checks component closes a request whose body sends no bytes for the configured idle
+    time, 60 seconds by default. The client then gets no answer, as when its connection drops. So a connection
+    that ends without a signal holds an upload for at most the idle time, not for the whole time for one upload.
+
+
     **What isolation stops, and what it doesn't.** No agent holds a client key. So during its run, an agent never
     reaches the checks component or the check files. During a check, the workspace's code runs next to the check
     files, which are read-only. That code can read them and print them into its output. It can send them to a host
@@ -319,19 +324,19 @@ paths:
         archive's entries only after the digest matches. So only a body with the declared digest can get
         ARCHIVE_REFUSED. A whole body that differs from the declared archive gets DIGEST_MISMATCH. If the connection
         drops before the whole body arrives, no answer reaches the client, and the checks component keeps nothing.
-        Until the checks component notices the drop, a retry gets UPLOAD_IN_PROGRESS. Each entry must follow the
-        sandbox API's rules for an archive, within the configured unpacked size and number of entries. The checks
-        component stops reading the archive once it passes either limit, and refuses it. Check files also stay within
-        the read-only files' 100,000 entries. Before archives_due_at, a DIGEST_MISMATCH or a dropped upload keeps the
-        score PENDING, so the client may send the archive again. A refused archive fails the score at once, with
-        ARCHIVE_REFUSED, because no other archive can match its digest. The checks component keeps an archive only if
-        the score still takes it when the write ends. So an upload still open at a cancel keeps nothing. The 400 means
-        INVALID_REQUEST, UNSUPPORTED_VERSION, DIGEST_MISMATCH, ARCHIVE_REFUSED or SCORE_NEEDS_NEWER_VERSION. The 409
-        means UPLOADS_CLOSED or UPLOAD_IN_PROGRESS. The 422 means ARCHIVE_NOT_DECLARED. The 429 means RATE_LIMITED.
-        The score's creation reserved the archive's bytes, so an upload never gets QUOTA_EXCEEDED or STORE_FULL. An
-        upload whose write fails gets a 500, and the score stays PENDING, so a retry before archives_due_at may still
-        succeed. The upload's 413 comes only when the operator has lowered the upload's limit since the score was
-        created.
+        An upload that sends no bytes for the configured idle time, 60 seconds by default, ends in the same way. Until
+        it ends, a retry gets UPLOAD_IN_PROGRESS. Each entry must follow the sandbox API's rules for an archive,
+        within the configured unpacked size and number of entries. The checks component stops reading the archive once
+        it passes either limit, and refuses it. Check files also stay within the read-only files' 100,000 entries.
+        Before archives_due_at, a DIGEST_MISMATCH or a dropped upload keeps the score PENDING, so the client may send
+        the archive again. A refused archive fails the score at once, with ARCHIVE_REFUSED, because no other archive
+        can match its digest. The checks component keeps an archive only if the score still takes it when the write
+        ends. So an upload still open at a cancel keeps nothing. The 400 means INVALID_REQUEST, UNSUPPORTED_VERSION,
+        DIGEST_MISMATCH, ARCHIVE_REFUSED or SCORE_NEEDS_NEWER_VERSION. The 409 means UPLOADS_CLOSED or
+        UPLOAD_IN_PROGRESS. The 422 means ARCHIVE_NOT_DECLARED. The 429 means RATE_LIMITED. The score's creation
+        reserved the archive's bytes, so an upload never gets QUOTA_EXCEEDED or STORE_FULL. An upload whose write
+        fails gets a 500, and the score stays PENDING, so a retry before archives_due_at may still succeed. The
+        upload's 413 comes only when the operator has lowered the upload's limit since the score was created.
       parameters:
         - $ref: '#/components/parameters/ChecksVersion'
         - $ref: '#/components/parameters/ReprDigest'
