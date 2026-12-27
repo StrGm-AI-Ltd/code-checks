@@ -162,10 +162,13 @@ a score's archives over the client's whole byte quota or over the store's size. 
 
 ### rate-limited
 
-Code `RATE_LIMITED`. The caller sends requests too fast, has more waits for a score open at once than its cap, 16 by
-default, or more uploads open than its cap, 4 by default. A request with a working key counts only against that key.
-Requests without a working key share one limit of their own, so a key guesser can't slow a client. Try again after the
-seconds that the `Retry-After` header gives.
+Code `RATE_LIMITED`. The caller is over one of its limits:
+- it sends requests too fast;
+- it has more waits for a score open at once than its cap, 16 by default;
+- it has more uploads open than its cap, 4 by default.
+
+A request with a working key counts only against that key. Requests without a working key share one limit of their
+own, so a key guesser can't slow a client. Try again after the seconds that the `Retry-After` header gives.
 
 ### quota-exceeded
 
