@@ -22,7 +22,11 @@ Code `INVALID_REQUEST`. The request breaks one of the document's rules:
 - the body can't be read;
 - a parameter has the wrong type;
 - a parameter or a header is missing;
-- a check that asks for the check files is FULL. `field` names the check's disclosure.
+- a check that asks for the check files is FULL. `field` names the check's disclosure;
+- a check asks for the check files in a score that declares none, or the score declares check files that no check
+  asks for. `field` names the check's `check_files`, or the declared archive;
+- a check's image doesn't name its registry as its first part. `field` names the image;
+- a value is above the schema's maximum, such as a time limit over 48 hours.
 
 Fix the request before sending it again.
 
@@ -43,7 +47,8 @@ whose fields every version has. Send the version that `detail` names, or a newer
 
 Code `DIGEST_MISMATCH`. An uploaded archive doesn't match its `Repr-Digest` header, or the digest (the hash that names
 its exact content) or the size that the score's request declared for it. The archive may have been cut short on the way.
-The score stays PENDING, so send the archive again before the score's `archives_due_at`.
+Before the score's `archives_due_at`, the score stays PENDING, so send the archive again. After it, a score with no
+upload open fails with INPUTS_NOT_RECEIVED.
 
 ### archive-refused
 
@@ -96,10 +101,15 @@ Code `UNSUPPORTED_MEDIA_TYPE`. The body's media type isn't the one that the oper
 
 Code `IDEMPOTENCY_KEY_IN_USE`. A request with the same idempotency key hasn't finished yet. Wait, then send it again.
 
-### score-not-pending
+### uploads-closed
 
-Code `SCORE_NOT_PENDING`. The score has left PENDING, or its archives were due before the upload started, so it takes no
-other archive. A repeat of an archive that it already has succeeds instead.
+Code `UPLOADS_CLOSED`. The score has ended, or its `archives_due_at` passed before the upload started, so it takes no
+other upload. A repeat of an archive that it already received succeeds instead.
+
+### upload-in-progress
+
+Code `UPLOAD_IN_PROGRESS`. The archive already has an upload open, so one archive never takes more than its reserved
+bytes. Wait for that upload to end, then read the score to see whether the archive arrived.
 
 ## 413: too large
 
@@ -129,13 +139,14 @@ exactly. Without a ceiling, no host is allowed. `field` names the rule.
 ### image-not-allowed
 
 Code `IMAGE_NOT_ALLOWED`. A check's image comes from a registry that no entry of the operator's configured ceiling of
-registries names exactly, as OCI reads an image reference. Without that ceiling, no check starts. `field` names the
-check's image.
+registries names exactly. The registry is the reference's first part. Without that ceiling, no check starts. `field`
+names the check's image.
 
 ### limit-too-high
 
 Code `LIMIT_TOO_HIGH`. A check asks for more than the operator's configured maximum: a limit or its time limit.
-`field` names it, and the detail gives the maximum.
+`field` names it, and `limit` gives the maximum in that field's unit. A limit without a configured maximum
+takes its default as its maximum.
 
 ### archive-not-declared
 
@@ -151,10 +162,10 @@ a score's archives over the client's whole byte quota or over the store's size. 
 
 ### rate-limited
 
-Code `RATE_LIMITED`. The caller sends requests too fast, has more than 16 waits for a score open at once, or more
-uploads open than its cap, 4 by default. A request with a working key counts only against that key. Requests without a
-working key share one limit of their own, so a key guesser can't slow a client. Try again after the seconds that the
-`Retry-After` header gives.
+Code `RATE_LIMITED`. The caller sends requests too fast, has more waits for a score open at once than its cap, 16 by
+default, or more uploads open than its cap, 4 by default. A request with a working key counts only against that key.
+Requests without a working key share one limit of their own, so a key guesser can't slow a client. Try again after the
+seconds that the `Retry-After` header gives.
 
 ### quota-exceeded
 
