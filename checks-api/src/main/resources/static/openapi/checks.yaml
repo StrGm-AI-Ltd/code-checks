@@ -222,7 +222,7 @@ paths:
         '406':
           $ref: '#/components/responses/NotAcceptable'
         '409':
-          $ref: '#/components/responses/Conflict'
+          $ref: '#/components/responses/CreateConflict'
         '408':
           $ref: '#/components/responses/RequestTimeout'
         '413':
@@ -232,7 +232,7 @@ paths:
         '422':
           $ref: '#/components/responses/Unprocessable'
         '429':
-          $ref: '#/components/responses/TooManyRequests'
+          $ref: '#/components/responses/CreateTooManyRequests'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
         '500':
@@ -303,7 +303,7 @@ paths:
         '204':
           description: The request passes the checks component's own rules now, apart from its quotas and free space
         '400':
-          $ref: '#/components/responses/ValidationBadRequest'
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '406':
@@ -317,7 +317,7 @@ paths:
         '422':
           $ref: '#/components/responses/ValidationUnprocessable'
         '429':
-          $ref: '#/components/responses/ValidationTooManyRequests'
+          $ref: '#/components/responses/TooManyRequests'
         '500':
           $ref: '#/components/responses/InternalError'
   /scores/{score_id}:
@@ -352,7 +352,7 @@ paths:
                 inputsNotReceived:
                   $ref: '#/components/examples/InputsNotReceivedScore'
         '400':
-          $ref: '#/components/responses/BadRequest'
+          $ref: '#/components/responses/ScoreBadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -417,13 +417,13 @@ paths:
         '204':
           description: The checks component has the archive
         '400':
-          $ref: '#/components/responses/BadRequest'
+          $ref: '#/components/responses/UploadBadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/ScoreNotFound'
         '409':
-          $ref: '#/components/responses/Conflict'
+          $ref: '#/components/responses/UploadConflict'
         '408':
           $ref: '#/components/responses/RequestTimeout'
         '413':
@@ -431,7 +431,7 @@ paths:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
-          $ref: '#/components/responses/Unprocessable'
+          $ref: '#/components/responses/UploadUnprocessable'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '500':
@@ -463,7 +463,7 @@ paths:
                 canceled:
                   $ref: '#/components/examples/CanceledScore'
         '400':
-          $ref: '#/components/responses/BadRequest'
+          $ref: '#/components/responses/ScoreBadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -1346,14 +1346,10 @@ components:
   responses:
     BadRequest:
       description: >-
-        The request isn't valid. INVALID_REQUEST: a field breaks the document's rules, or is unknown, or an enum's value
-        is unknown. The same code covers a body that can't be read, a parameter of the wrong type, and a missing
-        parameter or header. UNSUPPORTED_VERSION: the checks component doesn't support the version that the
-        Checks-Version header names. SCORE_NEEDS_NEWER_VERSION: a newer minor version created the score, and the request
-        names an older one. DIGEST_MISMATCH: an archive doesn't match its declared digest or size. ARCHIVE_REFUSED: an
-        archive holds an entry that the sandbox API's rules for an archive refuse, or it goes over the configured bounds
-        once unpacked. A problem's detail never quotes a path or a name from an archive, because the archive's author
-        chose them.
+        The request isn't valid. INVALID_REQUEST: a field breaks the document's rules, or is unknown, or an
+        enum's value is unknown. The same code covers a body that can't be read, a parameter of the wrong
+        type, and a missing parameter or header. UNSUPPORTED_VERSION: the checks component doesn't support the
+        version that the Checks-Version header names.
       content:
         application/problem+json:
           schema:
@@ -1363,12 +1359,6 @@ components:
               $ref: '#/components/examples/UnknownFieldProblem'
             unsupportedVersion:
               $ref: '#/components/examples/UnsupportedVersionProblem'
-            digestMismatch:
-              $ref: '#/components/examples/DigestMismatchProblem'
-            archiveRefused:
-              $ref: '#/components/examples/ArchiveRefusedProblem'
-            scoreNeedsNewerVersion:
-              $ref: '#/components/examples/ScoreNeedsNewerVersionProblem'
     Unauthorized:
       description: The request has no key, or a key that doesn't work
       headers:
@@ -1398,29 +1388,15 @@ components:
             detail: null
             code: SCORE_NOT_FOUND
             field: score_id
-    Conflict:
-      description: >-
-        The request can't be taken now. IDEMPOTENCY_KEY_IN_USE: a request with the same idempotency key hasn't
-        finished yet. UPLOADS_CLOSED: the score has ended, or its archives_due_at passed before the upload started, so
-        it takes no other upload.
-      content:
-        application/problem+json:
-          schema:
-            $ref: '#/components/schemas/Problem'
-          examples:
-            idempotencyKeyInUse:
-              $ref: '#/components/examples/IdempotencyKeyInUseProblem'
-            uploadsClosed:
-              $ref: '#/components/examples/UploadsClosedProblem'
     Unprocessable:
       description: >-
-        The request is valid, but the checks component can't do what it asks. IDEMPOTENCY_KEY_REUSED: the idempotency
-        key came before with another body. SCORING_METHOD_UNKNOWN: no installed scoring method has that name and
-        version. HOST_NOT_ALLOWED: a check's allowlist names a host that the check may not reach. IMAGE_NOT_ALLOWED: a
-        check's image comes from a registry outside the operator's ceiling. LIMIT_TOO_HIGH: a check asks for more than
-        the operator's configured maximum, which `field` names and `limit` gives. ARCHIVE_NOT_DECLARED: the score's
-        request declared no such archive. ARCHIVE_TOO_LARGE: a declared size passes a limit that no wait can change,
-        which `limit_bytes` gives and `field` names.
+        The request is valid, but the checks component can't do what it asks. IDEMPOTENCY_KEY_REUSED: the
+        idempotency key came before with another body. SCORING_METHOD_UNKNOWN: no installed scoring method has
+        that name and version. HOST_NOT_ALLOWED: a check's allowlist names a host that the check may not
+        reach. IMAGE_NOT_ALLOWED: a check's image comes from a registry outside the operator's ceiling.
+        LIMIT_TOO_HIGH: a check asks for more than the operator's configured maximum, which `field` names and
+        `limit` gives. ARCHIVE_TOO_LARGE: a declared size passes a limit that no wait can change, which
+        `limit_bytes` gives and `field` names.
       content:
         application/problem+json:
           schema:
@@ -1436,8 +1412,6 @@ components:
               $ref: '#/components/examples/ImageNotAllowedProblem'
             limitTooHigh:
               $ref: '#/components/examples/LimitTooHighProblem'
-            archiveNotDeclared:
-              $ref: '#/components/examples/ArchiveNotDeclaredProblem'
             archiveTooLarge:
               $ref: '#/components/examples/ArchiveTooLargeProblem'
     NotAcceptable:
@@ -1483,8 +1457,9 @@ components:
             field: null
     PayloadTooLarge:
       description: >-
-        The body is larger than the checks component's configured limit for the operation, which max_body_bytes
-        gives
+        The body is larger than the checks component's configured limit for the operation, which
+        max_body_bytes gives. A JSON body's limit is 16 MiB by default. So a setting that an operator leaves
+        out still has a limit
       content:
         application/problem+json:
           schema:
@@ -1499,11 +1474,26 @@ components:
             max_body_bytes: 2147483648
     TooManyRequests:
       description: >-
-        RATE_LIMITED: the caller sends requests too fast, or has too many waits or uploads open. A request with a
-        working key counts only against that key. Requests without a working key share one limit of their own, so a
-        key guesser can't slow a client. QUOTA_EXCEEDED: a new score would pass one of the client's two configured
-        quotas, on unfinished scores or on bytes of declared archives. A later retry may pass. Archives that the whole
-        byte quota can't hold get ARCHIVE_TOO_LARGE instead
+        RATE_LIMITED: the caller sends requests too fast, or has too many waits or uploads open. A request
+        with a working key counts only against that key. Requests without a working key share one limit of
+        their own, so a key guesser can't slow a client.
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            rateLimited:
+              $ref: '#/components/examples/RateLimitedProblem'
+    CreateTooManyRequests:
+      description: >-
+        RATE_LIMITED: the caller sends requests too fast, or has too many waits or uploads open. A request
+        with a working key counts only against that key. Requests without a working key share one limit of
+        their own, so a key guesser can't slow a client. QUOTA_EXCEEDED: a new score would pass one of the
+        client's two configured quotas, on unfinished scores or on bytes of declared archives. A later retry
+        may pass. Archives that the whole byte quota can't hold get ARCHIVE_TOO_LARGE instead
       headers:
         Retry-After:
           $ref: '#/components/headers/RetryAfter'
@@ -1516,11 +1506,49 @@ components:
               $ref: '#/components/examples/RateLimitedProblem'
             quotaExceeded:
               $ref: '#/components/examples/QuotaExceededProblem'
-    ValidationBadRequest:
+    UploadUnprocessable:
       description: >-
-        The validation's request is wrong. INVALID_REQUEST: the body breaks the document, as it would for
-        createScore, and `field` names what. UNSUPPORTED_VERSION: the checks component doesn't support the
-        version that the request names
+        The upload is valid, but the score doesn't take it. ARCHIVE_NOT_DECLARED: the score's request declared
+        no such archive
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            archiveNotDeclared:
+              $ref: '#/components/examples/ArchiveNotDeclaredProblem'
+    UploadConflict:
+      description: >-
+        The upload can't be taken now. UPLOADS_CLOSED: the score has ended, or its archives_due_at passed
+        before the upload started, so it takes no other upload
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            uploadsClosed:
+              $ref: '#/components/examples/UploadsClosedProblem'
+    CreateConflict:
+      description: >-
+        The request can't be taken now. IDEMPOTENCY_KEY_IN_USE: a request with the same idempotency key hasn't
+        finished yet
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            idempotencyKeyInUse:
+              $ref: '#/components/examples/IdempotencyKeyInUseProblem'
+    UploadBadRequest:
+      description: >-
+        The request or its archive isn't valid. INVALID_REQUEST: a field breaks the document's rules, or is
+        unknown, or an enum's value is unknown. The same code covers a body that can't be read, a parameter of
+        the wrong type, and a missing parameter or header. UNSUPPORTED_VERSION: the checks component doesn't
+        support the version that the Checks-Version header names. SCORE_NEEDS_NEWER_VERSION: a newer minor
+        version created the score, and the request names an older one. DIGEST_MISMATCH: the archive doesn't
+        match its declared digest or size. ARCHIVE_REFUSED: the archive holds an entry that the sandbox API's
+        rules for an archive refuse, or it goes over the configured bounds once unpacked. A problem's detail
+        never quotes a path or a name from an archive, because the archive's author chose them.
       content:
         application/problem+json:
           schema:
@@ -1530,6 +1558,31 @@ components:
               $ref: '#/components/examples/UnknownFieldProblem'
             unsupportedVersion:
               $ref: '#/components/examples/UnsupportedVersionProblem'
+            digestMismatch:
+              $ref: '#/components/examples/DigestMismatchProblem'
+            archiveRefused:
+              $ref: '#/components/examples/ArchiveRefusedProblem'
+            scoreNeedsNewerVersion:
+              $ref: '#/components/examples/ScoreNeedsNewerVersionProblem'
+    ScoreBadRequest:
+      description: >-
+        The request isn't valid, or the score is newer than the request's version. INVALID_REQUEST: a field
+        breaks the document's rules, or is unknown, or an enum's value is unknown. The same code covers a body
+        that can't be read, a parameter of the wrong type, and a missing parameter or header.
+        UNSUPPORTED_VERSION: the checks component doesn't support the version that the Checks-Version header
+        names. SCORE_NEEDS_NEWER_VERSION: a newer minor version created the score, and the request names an
+        older one.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            unknownField:
+              $ref: '#/components/examples/UnknownFieldProblem'
+            unsupportedVersion:
+              $ref: '#/components/examples/UnsupportedVersionProblem'
+            scoreNeedsNewerVersion:
+              $ref: '#/components/examples/ScoreNeedsNewerVersionProblem'
     ValidationUnprocessable:
       description: >-
         The request is valid, but createScore would refuse it now. The codes are SCORING_METHOD_UNKNOWN,
@@ -1550,20 +1603,6 @@ components:
               $ref: '#/components/examples/LimitTooHighProblem'
             archiveTooLarge:
               $ref: '#/components/examples/ArchiveTooLargeProblem'
-    ValidationTooManyRequests:
-      description: >-
-        RATE_LIMITED: the caller sends requests too fast. A validation counts against the client's rate limit,
-        as any request does
-      headers:
-        Retry-After:
-          $ref: '#/components/headers/RetryAfter'
-      content:
-        application/problem+json:
-          schema:
-            $ref: '#/components/schemas/Problem'
-          examples:
-            rateLimited:
-              $ref: '#/components/examples/RateLimitedProblem'
     ServiceUnavailable:
       description: >-
         STORE_FULL: the store's volume has less free space than a new score's declared bytes need, although the
