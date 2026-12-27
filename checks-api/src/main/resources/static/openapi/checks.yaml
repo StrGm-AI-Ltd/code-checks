@@ -10,12 +10,12 @@ info:
     a coding factory can use it as its validator.
 
 
-    **An example.** An agent finishes a Java task. ACE asks for a score of its final workspace, with three checks: "it
-    builds" (10 points), "the unit tests pass" (30) and "the held-out tests pass" (60). The held-out tests are check
-    files: files that the agent never saw during its run. The build and the unit tests pass, and two held-out tests
-    fail. So, with the points-fraction scoring method, the score's total is 40%. For the failed check, the score says
-    what it verifies, and gives its author's message for a failure. The tests' names and values stay out, because the
-    author chose SUMMARY for that check.
+    **An example.** An agent finishes a Java task. ACE asks for a score of its final workspace, with three checks.
+    They are "it builds" (10 points), "the unit tests pass" (30) and "the held-out tests pass" (60). The held-out
+    tests are check files: files that the agent never saw during its run. The build and the unit tests pass, and two
+    held-out tests fail. So, with the points-fraction scoring method, the score's total is 40%. For the failed check,
+    the score says what it verifies, and gives its author's message for a failure. The tests' names and values stay
+    out, because the author chose SUMMARY for that check.
 
 
     **Clients and keys.** Each client, such as ACE's core or a coding factory, has a client key of its own. Every
@@ -742,8 +742,9 @@ components:
         its output. SUMMARY, the default, withholds the evidence from every client in every version, and the checks
         component doesn't keep it. A FULL check's evidence may hold anything that its sandbox holds, so its author
         chooses FULL with that in mind. A check that asks for the check files can't be FULL, because a test runner
-        prints each failed test's name and expected values: the request gets INVALID_REQUEST, which names the check's
-        disclosure. SUMMARY doesn't stop the check's own code from sending what it reads to a host on its allowlist
+        prints each failed test's name and expected values. Such a request gets INVALID_REQUEST, which names the
+        check's disclosure. SUMMARY doesn't stop the check's own code from sending what it reads to a host on its
+        allowlist
       default: SUMMARY
       enum: [FULL, SUMMARY]
     AllowRuleRequest:
@@ -846,7 +847,7 @@ components:
       type: object
       description: >-
         Each archive, by its kind. Once the score ends, only the digests and sizes stay, with what a FULL check's
-        evidence quotes from them, and its reserved bytes are freed then
+        evidence quotes from them. The score's reserved bytes are freed then
       required: [final_workspace]
       properties:
         final_workspace:
@@ -1769,7 +1770,7 @@ components:
         type: tag:strgm-ai.com,2026:code-checks:problem:digest-mismatch
         title: The archive doesn't match its digest
         status: 400
-        detail: The archive may have been cut short on the way
+        detail: The connection may have dropped before the whole archive arrived
         code: DIGEST_MISMATCH
         field: Repr-Digest
     ArchiveRefusedProblem:
