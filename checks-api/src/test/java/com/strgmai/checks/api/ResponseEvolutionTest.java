@@ -1,14 +1,17 @@
 package com.strgmai.checks.api;
 
+import static com.strgmai.checks.api.model.CancelReason.CLIENT;
 import static com.strgmai.checks.api.model.CheckDisclosure.SUMMARY;
 import static com.strgmai.checks.api.model.ProblemCode.INVALID_REQUEST;
 import static com.strgmai.checks.api.model.CheckVerdict.NOT_ATTEMPTED;
 import static com.strgmai.checks.api.model.ProblemCode.UNKNOWN_DEFAULT_OPEN_API;
+import static com.strgmai.checks.api.model.ScoreState.CANCELED;
 import static com.strgmai.checks.api.model.ScoreState.COMPUTED;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.Objects.requireNonNull;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.strgmai.checks.api.model.CheckOutcome;
 import com.strgmai.checks.api.model.CheckRequest;
 import com.strgmai.checks.api.model.DeclaredArchive;
 import com.strgmai.checks.api.model.NotAttemptedReason;
@@ -101,6 +104,21 @@ class ResponseEvolutionTest {
                 .extracting(DeclaredArchive::getSizeBytes)
                 .isEqualTo(CHECK_FILES_SIZE_BYTES);
         assertThat(score.getArchives().getGoldenResults()).isNull();
+    }
+
+    @Test
+    void springsConverterReadsTheCanceledScoresReasonAndANullCause() throws IOException {
+        final var converter = new JacksonJsonHttpMessageConverter();
+        final var inputMessage = jsonMessage(documentExample("CanceledScore").toString());
+
+        final var score = (Score) converter.read(Score.class, inputMessage);
+
+        assertThat(score.getState()).isEqualTo(CANCELED);
+        assertThat(score.getCancelReason()).isEqualTo(CLIENT);
+        assertThat(score.getCheckOutcomes())
+                .singleElement()
+                .extracting(CheckOutcome::getNotRunnableCause)
+                .isNull();
     }
 
     @Test
