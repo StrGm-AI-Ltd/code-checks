@@ -38,13 +38,13 @@ info:
     content. The image's registry must be within the operator's configured ceiling of registries. The final workspace is
     at `/workspace`. A check that asks for the check files gets them at `/read-only`, placed before any command, where
     no process in the sandbox can change them. A check that doesn't ask gets none. Its network is closed, unless its own
-    allowlist (the hosts that the check may reach) names some. So a host that one check needs never opens to another. An
-    allowlist names hosts only, within the operator's configured ceiling. Without a ceiling, no check reaches any host.
-    A malformed entry in the ceiling stops the checks component from starting. A rule's host is within the ceiling only
-    when an entry names it exactly. A rule never names the host machine or a loopback address (the machine's own). It
-    never names a link-local, private, multicast or unspecified address, or a name made only of digits. The sandbox API
-    resolves each name and checks each connection, so this promise also needs the sandbox service to refuse private
-    addresses.
+    allowlist (the hosts that the check may reach) names some. So a host that one check needs opens to another check
+    only if that check names it too. An allowlist names hosts only, within the operator's configured ceiling. Without a
+    ceiling, no check reaches any host. A malformed entry in the ceiling stops the checks component from starting. A
+    rule's host is within the ceiling only when an entry names it exactly. A rule never names the host machine or a
+    loopback address (the machine's own). It never names a link-local, private, multicast or unspecified address, or a
+    name made only of digits. The sandbox API resolves each name and checks each connection, so this promise also needs
+    the sandbox service to refuse private addresses.
 
 
     **Running checks.** A score runs at most a configured number of checks at once. A client runs at most a configured
@@ -58,7 +58,8 @@ info:
     archives, and a removed client's unfinished scores end CANCELED. Each time that it starts a check's sandbox, it
     checks the check's allowlist against the current ceiling. A rule now outside the ceiling makes the check
     NOT_ATTEMPTED, with SANDBOX_FAILURE. A score's scoring method is pinned by its digest when the score is created. A
-    score's archives are deleted when the score ends, and only their digests and declared sizes stay.
+    score's archives are deleted when the score ends, and only their digests and declared sizes stay, with what a FULL
+    check's evidence quotes from them.
 
 
     **The store for archives.** The store's size is configured, 100 GiB by default, on a volume that only the checks
@@ -79,10 +80,10 @@ info:
 
 
     **Feedback.** A score's feedback is for the user who started the run, who then adjusts the next run's parameters. A
-    client never shows it to an agent. Each check says what it verifies, and gives its author's message for a failure.
-    Each check's author decides how much more the score shows, in the check's disclosure. FULL includes the check's
-    evidence, which says how its command ended. SUMMARY, the default, withholds it. Without the held-out tests' names
-    and values, the user can't fit the agent to them.
+    client never shows it to an agent, which the checks component can't enforce. Each check says what it verifies, and
+    gives its author's message for a failure. Each check's author decides how much more the score shows, in the check's
+    disclosure. FULL includes the check's evidence, which says how its command ended. SUMMARY, the default, withholds
+    it. Without the held-out tests' names and values, the user can't fit the agent to them.
 
 
     **Versions.** Each request names, in its `Checks-Version` header, the minor version that its client was built
@@ -771,8 +772,8 @@ components:
     DeclaredArchives:
       type: object
       description: >-
-        Each archive, by its kind. Only the digests and sizes stay once the score ends, and its reserved bytes are
-        freed then
+        Each archive, by its kind. Once the score ends, only the digests and sizes stay, with what a FULL check's
+        evidence quotes from them, and its reserved bytes are freed then
       required: [final_workspace]
       properties:
         final_workspace:

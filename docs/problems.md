@@ -133,7 +133,7 @@ Code `ARCHIVE_NOT_DECLARED`. The score's request declared no such archive, so th
 
 Code `ARCHIVE_TOO_LARGE`. A declared size passes a limit that no wait can change: an archive over the upload's limit, or
 a score's archives over the client's whole byte quota or over the store's size. `field` names the size, and
-`limit_bytes` gives the limit. A retry with the same sizes always fails.
+`limit_bytes` gives the limit. A retry with the same sizes fails until the operator raises that limit.
 
 ## 429: too many
 
