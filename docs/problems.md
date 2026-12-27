@@ -99,9 +99,9 @@ Code `UNSUPPORTED_MEDIA_TYPE`. The body's media type isn't the one that the oper
 
 ### request-timeout
 
-Code `REQUEST_TIMEOUT`. No byte of the request's body arrived within the checks component's idle time, which the
-API's overview defines. The checks component closed the connection and kept nothing of the body. Send the request
-again. For an upload, a new upload of the archive starts at once.
+Code `REQUEST_TIMEOUT`. The request's body stopped arriving for the checks component's idle time, or took longer than
+the configured time for one upload. The API's overview defines both. The checks component closed the connection and
+kept nothing of the body. Send the request again. For an upload, a new upload of the archive starts at once.
 
 ## 409: not now
 

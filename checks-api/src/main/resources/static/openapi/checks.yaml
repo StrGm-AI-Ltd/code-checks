@@ -72,7 +72,12 @@ info:
     lost answer leaves no sandbox that the checks component can't find. It sets each check's disk and its sandbox's
     own time limit, as CheckLimitsRequest says. A check whose sandbox has less time left than the check's time limit,
     when its command would start, is NOT_ATTEMPTED with SANDBOX_FAILURE. So a check never runs with less time than its
-    time limit. The checks component removes a check's sandbox once its outcome is recorded. It tries again, backing
+    time limit.
+    The checks component sends archives to a check's sandbox: the final workspace, and the check files if the check
+    asks for them. When a send's answer is lost, or is a 408, the checks component sends the archive again. A repeat
+    is safe. A placement with the digest that the sandbox already records succeeds, and changes nothing. A replacement
+    of the workspace leaves the same files. So the sandbox's setup time bounds these tries.
+    The checks component removes a check's sandbox once its outcome is recorded. It tries again, backing
     off up to a configured cap, until the removal succeeds or the sandbox API answers SANDBOX_NOT_FOUND. On a
     configured schedule, it also removes each sandbox of its own that no unfinished check holds. Such a sandbox must
     also have been created before the oldest create that still waits for its answer. That sweep needs one checks
@@ -120,6 +125,15 @@ info:
     idle time after its last byte. Without the idle time, it could stay open until the configured time for one
     upload ends. The checks component refuses to start when the idle time isn't positive, or isn't shorter than the
     configured time for one upload. Its log records each request that it closes this way, with its client.
+
+
+    **Slow senders.** Every request's body must arrive whole within the configured time for one upload, which is 10
+    minutes by default. So a JSON body has as long as an upload. A body that takes longer gets 408 with
+    REQUEST_TIMEOUT, and the checks component keeps nothing of it. A request's headers must arrive within the header
+    time, 10 seconds by default. A connection whose headers come late is closed without an answer. So is a connection
+    that starts no request within the idle time. A request without a working key, or over its rate limit, gets its
+    answer before the checks component reads its body. The checks component then closes the connection. It refuses to
+    start when the header time isn't positive.
 
 
     **What isolation stops, and what it doesn't.** No agent holds a client key. So during its run, an agent never
@@ -382,7 +396,8 @@ paths:
         that already has an upload open ends that upload, which keeps nothing, and then starts. A client that already
         has its configured cap of uploads open, 4 by default, gets RATE_LIMITED for another. An upload that started
         before archives_due_at must end within the configured time for one upload, 10 minutes by default. If it
-        doesn't end in time, the checks component closes it. A score that still misses an archive after
+        doesn't end in time, the checks component answers 408 with REQUEST_TIMEOUT and closes it.
+        A score that still misses an archive after
         archives_due_at, with no upload open, fails with INPUTS_NOT_RECEIVED. A Content-Length that differs from the
         declared size gets DIGEST_MISMATCH before the body is read. A body longer or shorter than its declared size
         gets DIGEST_MISMATCH. The checks component stops reading a body once it passes its declared size, and never
@@ -1468,8 +1483,9 @@ components:
             field: Content-Type
     RequestTimeout:
       description: >-
-        No byte of the request's body arrived within the checks component's idle time, so it closed the request and
-        kept nothing of the body. A client whose network failed gets no answer at all
+        The request's body stopped arriving for the checks component's idle time, or took longer than the configured
+        time for one upload. So the checks component closed the request and kept nothing of the body. A client whose
+        network failed gets no answer at all
       content:
         application/problem+json:
           schema:
