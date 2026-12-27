@@ -46,10 +46,9 @@ whose fields every version has. Send the version that `detail` names, or a newer
 ### digest-mismatch
 
 Code `DIGEST_MISMATCH`. An uploaded archive doesn't match its `Repr-Digest` header, or the digest or the size that the
-score's request declared for it. The digest is the hash that names the archive's exact content. The connection may
-have dropped before the whole archive arrived, or the archive may have changed on the way.
-Before the score's `archives_due_at`, the score stays PENDING, so send the archive again. After it, a score with no
-upload open fails with INPUTS_NOT_RECEIVED.
+score's request declared for it. The digest is the hash that names the archive's exact content. One cause is a file
+that changed after the client computed its digest. Before the score's `archives_due_at`, the score stays PENDING, so
+the client may send the declared archive again. After it, a score with no upload open fails with INPUTS_NOT_RECEIVED.
 
 ### archive-refused
 
@@ -177,10 +176,10 @@ own, so a key guesser can't slow a client. Try again after the seconds that the 
 
 ### quota-exceeded
 
-Code `QUOTA_EXCEEDED`. A new score would take the client over a configured quota for now: its number of unfinished
-scores, or the declared bytes of their archives. Archives that the whole quota can't hold get `ARCHIVE_TOO_LARGE`
-instead. A score's reserved bytes are freed, and its archives deleted, when the score ends.
-So try again after a score has ended, or after the seconds that the `Retry-After` header gives.
+Code `QUOTA_EXCEEDED`. A new score would take the client over a configured quota: its number of unfinished scores, or
+the declared bytes of their archives. A later retry may pass. Archives that the whole byte quota can't hold get
+`ARCHIVE_TOO_LARGE` instead. A score's reserved bytes are freed when its archives are deleted, after the score ends and
+its open uploads end. So try again after a score has ended, or after the seconds that the `Retry-After` header gives.
 
 ## 503: the store is full
 
