@@ -8,9 +8,10 @@ It's designed as part of ACE v2: see [ACE v2 Domain Model][design].
 
 The checks' contract is an OpenAPI document, [`checks.yaml`][contract], at version 1.0.0, which isn't released yet. A
 client asks for a score of a final workspace against a task's checks, with one scoring method. It uploads the final
-workspace, and the check files and golden results when the task has them. Then it waits for the score. Each check
-runs in a new sandbox, through the sandbox API 1.2, with the check files read-only. Each client has a client key of its
-own, and sees only its own scores. [`docs/problems.md`](docs/problems.md) explains each error.
+workspace, and the check files and golden results when the task has them. Then it waits for the score. Before an agent's
+run, a client may validate a score's request without creating the score. Each check runs in a new sandbox, through the
+sandbox API 1.2, with the check files read-only. Each client has a client key of its own, and sees only its own scores.
+[`docs/problems.md`](docs/problems.md) explains each error.
 
 A client key is `cck_` and 43 base64url characters. The checks component's configuration holds only each key's SHA-256
 hash. To make a key and its hash:

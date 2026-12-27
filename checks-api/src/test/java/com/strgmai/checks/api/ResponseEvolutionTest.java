@@ -14,9 +14,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.strgmai.checks.api.model.CheckOutcome;
 import com.strgmai.checks.api.model.CheckRequest;
 import com.strgmai.checks.api.model.DeclaredArchive;
+import com.strgmai.checks.api.model.DeclaredArchiveRequest;
 import com.strgmai.checks.api.model.NotAttemptedReason;
 import com.strgmai.checks.api.model.Problem;
 import com.strgmai.checks.api.model.Score;
+import com.strgmai.checks.api.model.ScoreValidationRequest;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -59,6 +61,10 @@ class ResponseEvolutionTest {
     private static final String BUILD_CHECK_ID = "builds";
 
     private static final String HELD_OUT_CHECK_ID = "held-out-tests";
+
+    private static final String UNIT_TESTS_CHECK_ID = "unit-tests";
+
+    private static final String VALIDATION_EXAMPLE = "JavaTaskValidationRequest";
 
     private static final String CHECK_REQUEST_WITHOUT_DEFAULTED_FIELDS = """
             {
@@ -119,6 +125,24 @@ class ResponseEvolutionTest {
                 .singleElement()
                 .extracting(CheckOutcome::getNotRunnableCause)
                 .isNull();
+    }
+
+    @Test
+    void springsConverterReadsTheValidationExampleWithoutAFinalWorkspace() throws IOException {
+        final var converter = new JacksonJsonHttpMessageConverter();
+        final var inputMessage = jsonMessage(documentExample(VALIDATION_EXAMPLE).toString());
+
+        final var validationRequest = (ScoreValidationRequest) converter.read(
+                ScoreValidationRequest.class,
+                inputMessage
+        );
+
+        assertThat(validationRequest.getChecks())
+                .extracting(CheckRequest::getCheckId)
+                .containsExactly(BUILD_CHECK_ID, UNIT_TESTS_CHECK_ID, HELD_OUT_CHECK_ID);
+        assertThat(requireNonNull(validationRequest.getArchives()).getCheckFiles())
+                .extracting(DeclaredArchiveRequest::getSizeBytes)
+                .isEqualTo(CHECK_FILES_SIZE_BYTES);
     }
 
     @Test
