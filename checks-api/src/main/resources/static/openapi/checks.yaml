@@ -104,15 +104,22 @@ info:
     component writes to. The checks component refuses to start when the clients' byte quotas add up to more than the
     store's size. So one client's reserved bytes never take another client's room. Creating a score checks the
     client's quotas and the store, and reserves the archives' declared bytes, in one step. So two scores created at
-    the same moment can't both take the last bytes. An archive has at most one upload open, so it never writes more
-    than its reserved bytes. A score's bytes are freed when its archives are deleted, and only after its open uploads
-    end, not when its state changes. At startup, the checks component deletes the archives of every ended score that
-    still has them.
+    the same moment can't both take the last bytes. An archive has at most one upload open: a new upload ends the open
+    one first. So it never writes more than its reserved bytes. A score's bytes are freed when its archives are
+    deleted, and only after its open uploads end, not when its state changes. At startup, the checks component deletes
+    the archives of every ended score that still has them.
 
 
-    **Stalled requests.** The checks component closes a request whose body sends no bytes for the configured idle
-    time, 60 seconds by default. The client then gets no answer, as when its connection drops. So a connection
-    that ends without a signal holds an upload for at most the idle time, not for the whole time for one upload.
+    **The idle time.** The idle time is how long the checks component waits for the next byte of a request's body.
+    The operator configures it, 60 seconds by default. It counts only while the checks component waits for that
+    byte. So it doesn't apply to a request without a body, to a wait, or to the checks component's own work after
+    the body ends. If no byte comes within the idle time, the checks component answers 408 with REQUEST_TIMEOUT and
+    closes the connection. A connection drops when it ends before the whole body arrives, for example when the
+    client's network fails. Then no answer reaches the client at all. Either way, the checks component keeps
+    nothing of the body. So if the client's network fails during an upload, the upload stays open for at most the
+    idle time after its last byte. Without the idle time, it could stay open until the configured time for one
+    upload ends. The checks component refuses to start when the idle time isn't positive, or isn't shorter than the
+    configured time for one upload. Its log records each request that it closes this way, with its client.
 
 
     **What isolation stops, and what it doesn't.** No agent holds a client key. So during its run, an agent never
@@ -177,9 +184,9 @@ paths:
         ARCHIVE_TOO_LARGE. That's an archive's size over the upload's limit, or the score's archives together over the
         client's whole byte quota or over the store's size. Only then does it reserve, so QUOTA_EXCEEDED and
         STORE_FULL, which a later retry may pass, come last. A request repeated with the same idempotency key gets the
-        first response again. The 409 means IDEMPOTENCY_KEY_IN_USE. The 422 means IDEMPOTENCY_KEY_REUSED,
-        SCORING_METHOD_UNKNOWN, HOST_NOT_ALLOWED, IMAGE_NOT_ALLOWED, LIMIT_TOO_HIGH or ARCHIVE_TOO_LARGE. The 429
-        means RATE_LIMITED or QUOTA_EXCEEDED. The 503 means STORE_FULL.
+        first response again. The 408 means REQUEST_TIMEOUT. The 409 means IDEMPOTENCY_KEY_IN_USE. The 422 means
+        IDEMPOTENCY_KEY_REUSED, SCORING_METHOD_UNKNOWN, HOST_NOT_ALLOWED, IMAGE_NOT_ALLOWED, LIMIT_TOO_HIGH or
+        ARCHIVE_TOO_LARGE. The 429 means RATE_LIMITED or QUOTA_EXCEEDED. The 503 means STORE_FULL.
       parameters:
         - $ref: '#/components/parameters/ChecksVersion'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -213,6 +220,8 @@ paths:
           $ref: '#/components/responses/NotAcceptable'
         '409':
           $ref: '#/components/responses/Conflict'
+        '408':
+          $ref: '#/components/responses/RequestTimeout'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
@@ -313,30 +322,31 @@ paths:
         SCORE_NEEDS_NEWER_VERSION. An archive that the score didn't declare gets ARCHIVE_NOT_DECLARED. A repeat of an
         archive that the score already received succeeds and changes nothing, if its Repr-Digest is the declared
         digest. Its body isn't read. A repeat with another Repr-Digest gets DIGEST_MISMATCH. A score that has ended,
-        or whose archives_due_at has passed when the upload starts, gets UPLOADS_CLOSED. An archive that already has
-        an upload open gets UPLOAD_IN_PROGRESS. A client with more uploads open than its configured cap, 4 by default,
-        gets RATE_LIMITED. An upload that started before archives_due_at must end within the configured time for one
-        upload, 10 minutes by default. If it doesn't end in time, the checks component closes it. A score that still
-        misses an archive after archives_due_at, with no upload open, fails with INPUTS_NOT_RECEIVED. A Content-Length
-        that differs from the declared size gets DIGEST_MISMATCH before the body is read. A body longer or shorter
-        than its declared size gets DIGEST_MISMATCH. The checks component stops reading a body once it passes its
-        declared size, and never writes more than that. It checks the whole body's digest first, and checks the
-        archive's entries only after the digest matches. So only a body with the declared digest can get
-        ARCHIVE_REFUSED. A whole body that differs from the declared archive gets DIGEST_MISMATCH. If the connection
-        drops before the whole body arrives, no answer reaches the client, and the checks component keeps nothing.
-        An upload that sends no bytes for the configured idle time, 60 seconds by default, ends in the same way. Until
-        it ends, a retry gets UPLOAD_IN_PROGRESS. Each entry must follow the sandbox API's rules for an archive,
-        within the configured unpacked size and number of entries. The checks component stops reading the archive once
-        it passes either limit, and refuses it. Check files also stay within the read-only files' 100,000 entries.
-        Before archives_due_at, a DIGEST_MISMATCH or a dropped upload keeps the score PENDING, so the client may send
-        the archive again. A refused archive fails the score at once, with ARCHIVE_REFUSED, because no other archive
-        can match its digest. The checks component keeps an archive only if the score still takes it when the write
-        ends. So an upload still open at a cancel keeps nothing. The 400 means INVALID_REQUEST, UNSUPPORTED_VERSION,
-        DIGEST_MISMATCH, ARCHIVE_REFUSED or SCORE_NEEDS_NEWER_VERSION. The 409 means UPLOADS_CLOSED or
-        UPLOAD_IN_PROGRESS. The 422 means ARCHIVE_NOT_DECLARED. The 429 means RATE_LIMITED. The score's creation
-        reserved the archive's bytes, so an upload never gets QUOTA_EXCEEDED or STORE_FULL. An upload whose write
-        fails gets a 500, and the score stays PENDING, so a retry before archives_due_at may still succeed. The
-        upload's 413 comes only when the operator has lowered the upload's limit since the score was created.
+        or whose archives_due_at has passed when the upload starts, gets UPLOADS_CLOSED. A new upload of an archive
+        that already has an upload open ends that upload, which keeps nothing, and then starts. A client that already
+        has its configured cap of uploads open, 4 by default, gets RATE_LIMITED for another. An upload that started
+        before archives_due_at must end within the configured time for one upload, 10 minutes by default. If it
+        doesn't end in time, the checks component closes it. A score that still misses an archive after
+        archives_due_at, with no upload open, fails with INPUTS_NOT_RECEIVED. A Content-Length that differs from the
+        declared size gets DIGEST_MISMATCH before the body is read. A body longer or shorter than its declared size
+        gets DIGEST_MISMATCH. The checks component stops reading a body once it passes its declared size, and never
+        writes more than that. It checks the whole body's digest first, and checks the archive's entries only after
+        the digest matches. So only a body with the declared digest can get ARCHIVE_REFUSED. A whole body that differs
+        from the declared archive gets DIGEST_MISMATCH. If the connection drops before the whole body arrives, no
+        answer reaches the client, and the checks component keeps nothing. An upload whose body sends no byte for the
+        idle time gets a 408 with REQUEST_TIMEOUT, and keeps nothing too. Each entry must follow the sandbox API's
+        rules for an archive, within the configured unpacked size and number of entries. The checks component stops
+        reading the archive once it passes either limit, and refuses it. Check files also stay within the read-only
+        files' 100,000 entries. Before archives_due_at, a DIGEST_MISMATCH or a dropped upload keeps the score PENDING,
+        so the client may send the archive again. A refused archive fails the score at once, with ARCHIVE_REFUSED,
+        because no other archive can match its digest. The checks component keeps an archive only if the score still
+        takes it when the write ends. So an upload still open at a cancel keeps nothing. The 400 means
+        INVALID_REQUEST, UNSUPPORTED_VERSION, DIGEST_MISMATCH, ARCHIVE_REFUSED or SCORE_NEEDS_NEWER_VERSION. The 408
+        means REQUEST_TIMEOUT. The 409 means UPLOADS_CLOSED. The 422 means ARCHIVE_NOT_DECLARED. The 429 means
+        RATE_LIMITED. The score's creation reserved the archive's bytes, so an upload never gets QUOTA_EXCEEDED or
+        STORE_FULL. An upload whose write fails gets a 500, and the score stays PENDING, so a retry before
+        archives_due_at may still succeed. The upload's 413 comes only when the operator has lowered the upload's
+        limit since the score was created.
       parameters:
         - $ref: '#/components/parameters/ChecksVersion'
         - $ref: '#/components/parameters/ReprDigest'
@@ -358,6 +368,8 @@ paths:
           $ref: '#/components/responses/ScoreNotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '408':
+          $ref: '#/components/responses/RequestTimeout'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
@@ -1171,10 +1183,10 @@ components:
         - SCORE_NOT_FOUND
         - METHOD_NOT_ALLOWED
         - NOT_ACCEPTABLE
+        - REQUEST_TIMEOUT
         - UNSUPPORTED_MEDIA_TYPE
         - IDEMPOTENCY_KEY_IN_USE
         - UPLOADS_CLOSED
-        - UPLOAD_IN_PROGRESS
         - IDEMPOTENCY_KEY_REUSED
         - SCORING_METHOD_UNKNOWN
         - HOST_NOT_ALLOWED
@@ -1305,7 +1317,7 @@ components:
       description: >-
         The request can't be taken now. IDEMPOTENCY_KEY_IN_USE: a request with the same idempotency key hasn't
         finished yet. UPLOADS_CLOSED: the score has ended, or its archives_due_at passed before the upload started, so
-        it takes no other upload. UPLOAD_IN_PROGRESS: the archive already has an upload open.
+        it takes no other upload.
       content:
         application/problem+json:
           schema:
@@ -1315,8 +1327,6 @@ components:
               $ref: '#/components/examples/IdempotencyKeyInUseProblem'
             uploadsClosed:
               $ref: '#/components/examples/UploadsClosedProblem'
-            uploadInProgress:
-              $ref: '#/components/examples/UploadInProgressProblem'
     Unprocessable:
       description: >-
         The request is valid, but the checks component can't do what it asks. IDEMPOTENCY_KEY_REUSED: the idempotency
@@ -1371,6 +1381,21 @@ components:
             detail: The final workspace's upload takes application/gzip
             code: UNSUPPORTED_MEDIA_TYPE
             field: Content-Type
+    RequestTimeout:
+      description: >-
+        No byte of the request's body arrived within the checks component's idle time, so it closed the request and
+        kept nothing of the body. A client whose network failed gets no answer at all
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: tag:strgm-ai.com,2026:code-checks:problem:request-timeout
+            title: The body stopped arriving
+            status: 408
+            detail: No byte of the body arrived for 60 seconds
+            code: REQUEST_TIMEOUT
+            field: null
     PayloadTooLarge:
       description: >-
         The body is larger than the checks component's configured limit for the operation, which max_body_bytes
@@ -1809,15 +1834,6 @@ components:
         detail: The score is RUNNING
         code: UPLOADS_CLOSED
         field: null
-    UploadInProgressProblem:
-      summary: A second upload of the final workspace while the first is still open
-      value:
-        type: tag:strgm-ai.com,2026:code-checks:problem:upload-in-progress
-        title: The archive already has an upload open
-        status: 409
-        detail: null
-        code: UPLOAD_IN_PROGRESS
-        field: archive_kind
     IdempotencyKeyReusedProblem:
       summary: An idempotency key that came before with another body
       value:
