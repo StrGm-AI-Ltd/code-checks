@@ -121,7 +121,8 @@ other upload. A repeat of an archive that it already received succeeds instead.
 ### payload-too-large
 
 Code `PAYLOAD_TOO_LARGE`. The body is larger than the checks component's configured limit for the operation.
-The `max_body_bytes` field gives the limit, in bytes.
+The `max_body_bytes` field gives the limit, in bytes. By default, a JSON body's limit is 16 MiB, and an upload's
+limit is 2 GiB.
 
 ## 422: valid, but not possible
 
