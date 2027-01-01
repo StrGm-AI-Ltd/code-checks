@@ -219,8 +219,10 @@ paths:
         means IDEMPOTENCY_KEY_REUSED, SCORING_METHOD_UNKNOWN, HOST_NOT_ALLOWED, IMAGE_NOT_ALLOWED,
         LIMIT_TOO_HIGH or ARCHIVE_TOO_LARGE. The 429 means RATE_LIMITED or QUOTA_EXCEEDED. The 503 means
         STORE_FULL. A client may validate the request first, without creating anything, with
-        validateScoreRequest. When a request breaks several rules, the answer names one: the scoring method
-        first, then each check in the request's order, then the archives.
+        validateScoreRequest. When a request breaks several rules, the answer names one. A 400 for a body that
+        breaks the document comes first. IDEMPOTENCY_KEY_IN_USE and IDEMPOTENCY_KEY_REUSED come next. Then come the
+        422s: the scoring method, then each check in the request's order, then the archives. Within one check, the
+        fields come in the schema's order.
       parameters:
         - $ref: '#/components/parameters/ChecksVersion'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -319,12 +321,13 @@ paths:
         host and pulls no image. So createScore may also refuse the request if the operator changes a setting first. A
         check may also end NOT_ATTEMPTED later: the sandbox API may refuse a limit, or an image or its program may be
         missing. A refusal comes with the same problem details that createScore would send, with the same `field`, and
-        it reveals no more. When a request breaks several rules, the answer names one: the scoring method first, then
-        each check in the request's order, then the archives. The 400 means INVALID_REQUEST or UNSUPPORTED_VERSION.
-        The 408 means REQUEST_TIMEOUT. The 422 means SCORING_METHOD_UNKNOWN, HOST_NOT_ALLOWED, IMAGE_NOT_ALLOWED,
-        LIMIT_TOO_HIGH or ARCHIVE_TOO_LARGE. QUOTA_EXCEEDED and STORE_FULL depend on the moment, so only createScore
-        sends them. The 429 means RATE_LIMITED. A client accepts application/problem+json, since a refusal comes in
-        that type.
+        it reveals no more. When a request breaks several rules, the answer names one. A 400 for a body that breaks
+        the document comes first. Then come the 422s: the scoring method, then each check in the request's order, then
+        the archives. Within one check, the fields come in the schema's order. The 400 means INVALID_REQUEST or
+        UNSUPPORTED_VERSION. The 408 means REQUEST_TIMEOUT. The 422 means SCORING_METHOD_UNKNOWN, HOST_NOT_ALLOWED,
+        IMAGE_NOT_ALLOWED, LIMIT_TOO_HIGH or ARCHIVE_TOO_LARGE. QUOTA_EXCEEDED and STORE_FULL depend on the moment, so
+        only createScore sends them. The 429 means RATE_LIMITED. A client accepts application/problem+json, since a
+        refusal comes in that type.
       parameters:
         - $ref: '#/components/parameters/ChecksVersion'
       requestBody:
