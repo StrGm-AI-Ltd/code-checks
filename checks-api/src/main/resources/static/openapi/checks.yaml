@@ -308,21 +308,23 @@ paths:
       operationId: validateScoreRequest
       summary: Validate a score's request without creating the score
       description: >-
-        Validates a score's request as createScore would, but creates and reserves nothing. So before an
-        agent's run, a client learns whether the checks component would refuse the request at that moment. A
-        client such as ACE then stops that run before it starts. The body leaves out the final workspace,
-        which exists only after the run. It takes createScore's body limit, and the same configured ceilings
-        hold for every client. A request that passes every rule gets 204. A 204 covers only the checks
-        component's own rules at that moment, judged from the request and its configuration. The checks
-        component looks up no host and pulls no image. So createScore may still refuse the request if the
-        operator changes a setting first. A check may also end NOT_ATTEMPTED later: the sandbox API may refuse
-        a limit, or an image or its program may be missing. A refusal comes with the same problem details that
-        createScore would send, with the same `field`, and it reveals no more. When a request breaks several
-        rules, the answer names one: the scoring method first, then each check in the request's order, then
-        the archives. The 400 means INVALID_REQUEST or UNSUPPORTED_VERSION. The 408 means REQUEST_TIMEOUT. The 422
-        means SCORING_METHOD_UNKNOWN, HOST_NOT_ALLOWED, IMAGE_NOT_ALLOWED, LIMIT_TOO_HIGH or ARCHIVE_TOO_LARGE.
-        QUOTA_EXCEEDED and STORE_FULL depend on the moment, so only createScore sends them. The 429 means
-        RATE_LIMITED. A client accepts application/problem+json, since a refusal comes in that type.
+        Validates a score's request as createScore would, but creates and reserves nothing. So before an agent's run,
+        a client learns whether the checks component would refuse the request at that moment. A client such as ACE
+        then stops that run before it starts. The body leaves out the final workspace, which exists only after the
+        run. It takes createScore's body limit. The same configured ceilings hold for every client, but
+        ARCHIVE_TOO_LARGE also depends on the client's own byte quota. A request that passes every rule gets 204. A
+        204 covers only the checks component's own rules at that moment, judged from the request and its
+        configuration. It doesn't cover the final workspace's size, which only createScore judges. So after a long
+        run, createScore may still refuse the final workspace with ARCHIVE_TOO_LARGE. The checks component looks up no
+        host and pulls no image. So createScore may also refuse the request if the operator changes a setting first. A
+        check may also end NOT_ATTEMPTED later: the sandbox API may refuse a limit, or an image or its program may be
+        missing. A refusal comes with the same problem details that createScore would send, with the same `field`, and
+        it reveals no more. When a request breaks several rules, the answer names one: the scoring method first, then
+        each check in the request's order, then the archives. The 400 means INVALID_REQUEST or UNSUPPORTED_VERSION.
+        The 408 means REQUEST_TIMEOUT. The 422 means SCORING_METHOD_UNKNOWN, HOST_NOT_ALLOWED, IMAGE_NOT_ALLOWED,
+        LIMIT_TOO_HIGH or ARCHIVE_TOO_LARGE. QUOTA_EXCEEDED and STORE_FULL depend on the moment, so only createScore
+        sends them. The 429 means RATE_LIMITED. A client accepts application/problem+json, since a refusal comes in
+        that type.
       parameters:
         - $ref: '#/components/parameters/ChecksVersion'
       requestBody:
@@ -336,7 +338,9 @@ paths:
                 $ref: '#/components/examples/JavaTaskValidationRequest'
       responses:
         '204':
-          description: The request passes the checks component's own rules now, apart from its quotas and free space
+          description: >-
+            The request passes the checks component's own rules now, apart from its quotas, its free space and
+            the final workspace's size
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
