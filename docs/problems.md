@@ -95,6 +95,14 @@ Code `NOT_ACCEPTABLE`. The request's `Accept` header allows none of the media ty
 
 Code `UNSUPPORTED_MEDIA_TYPE`. The body's media type isn't the one that the operation takes.
 
+## 408: the body stopped
+
+### request-timeout
+
+Code `REQUEST_TIMEOUT`. No byte of the request's body arrived within the checks component's idle time, which the
+API's overview defines. The checks component closed the connection and kept nothing of the body. Send the request
+again. For an upload, a new upload of the archive starts at once.
+
 ## 409: not now
 
 ### idempotency-key-in-use
@@ -105,11 +113,6 @@ Code `IDEMPOTENCY_KEY_IN_USE`. A request with the same idempotency key hasn't fi
 
 Code `UPLOADS_CLOSED`. The score has ended, or its `archives_due_at` passed before the upload started, so it takes no
 other upload. A repeat of an archive that it already received succeeds instead.
-
-### upload-in-progress
-
-Code `UPLOAD_IN_PROGRESS`. The archive already has an upload open, so one archive never takes more than its reserved
-bytes. Wait for that upload to end, then read the score to see whether the archive arrived.
 
 ## 413: too large
 
