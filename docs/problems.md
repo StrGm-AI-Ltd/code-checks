@@ -99,9 +99,11 @@ Code `UNSUPPORTED_MEDIA_TYPE`. The body's media type isn't the one that the oper
 
 ### request-timeout
 
-Code `REQUEST_TIMEOUT`. No byte of the request's body arrived within the checks component's idle time, which the
-API's overview defines. The checks component closed the connection and kept nothing of the body. Send the request
-again. For an upload, a new upload of the archive starts at once.
+Code `REQUEST_TIMEOUT`. The request's body sent no byte for the checks component's idle time, or didn't arrive
+whole within the configured time for one request body. The API's overview defines both. The checks
+component closed the connection and kept nothing of the body. If the body stopped, send the request again. For an
+upload, a new upload of the archive starts at once. If the whole body took too long, a repeat over the same link
+takes as long. Send a smaller body, or ask the operator for a longer time.
 
 ## 409: not now
 
@@ -175,7 +177,9 @@ Code `RATE_LIMITED`. The caller is over one of its limits:
 - it has more uploads open than its cap, 4 by default.
 
 A request with a working key counts only against that key. Requests without a working key share one limit of their
-own, so a key guesser can't slow a client. Try again after the seconds that the `Retry-After` header gives.
+own, so a key guesser can't use up a client's limit. It can still hold connections: the checks API has no cap on
+them, and only its loopback address limits who connects. Try again after the seconds that the `Retry-After` header
+gives.
 
 ### quota-exceeded
 
@@ -183,6 +187,13 @@ Code `QUOTA_EXCEEDED`. A new score would take the client over a configured quota
 the declared bytes of their archives. A later retry may pass. Archives that the whole byte quota can't hold get
 `ARCHIVE_TOO_LARGE` instead. A score's reserved bytes are freed when its archives are deleted, after the score ends and
 its open uploads end. So try again after a score has ended, or after the seconds that the `Retry-After` header gives.
+
+## 431: the headers are too large
+
+### request-headers-too-large
+
+Code `REQUEST_HEADERS_TOO_LARGE`. The request's line and headers hold more than 16 KiB. The checks component refused
+the request before it read the body, and closed the connection. Send fewer or shorter headers.
 
 ## 503: the store is full
 

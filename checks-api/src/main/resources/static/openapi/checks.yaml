@@ -72,11 +72,21 @@ info:
     lost answer leaves no sandbox that the checks component can't find. It sets each check's disk and its sandbox's
     own time limit, as CheckLimitsRequest says. A check whose sandbox has less time left than the check's time limit,
     when its command would start, is NOT_ATTEMPTED with SANDBOX_FAILURE. So a check never runs with less time than its
-    time limit. The checks component removes a check's sandbox once its outcome is recorded. It tries again, backing
+    time limit.
+    The checks component removes a check's sandbox once its outcome is recorded. It tries again, backing
     off up to a configured cap, until the removal succeeds or the sandbox API answers SANDBOX_NOT_FOUND. On a
     configured schedule, it also removes each sandbox of its own that no unfinished check holds. Such a sandbox must
     also have been created before the oldest create that still waits for its answer. That sweep needs one checks
     component per service key.
+
+
+    **Resending an archive.** The checks component sends archives to a check's sandbox: the final workspace, and the
+    check files if the check asks for them. A send may get no answer, a 408 or a 503. The checks component then sends
+    the archive again, up to 3 times by default. It backs off up to a configured cap, and waits for any Retry-After. A
+    repeat is safe. A placement with the digest that the sandbox already records succeeds, and changes nothing. A repeat
+    of a placement or a replacement that is still being written waits for it to end. The tries stop when the sandbox has
+    less time left than the check's time limit. The check is then NOT_ATTEMPTED with SANDBOX_FAILURE, as it is after any
+    other refusal of a send.
 
 
     **Restarts.** At startup, before any check runs, the checks component removes every sandbox of its own. It then
@@ -111,15 +121,35 @@ info:
 
 
     **The idle time.** The idle time is how long the checks component waits for the next byte of a request's body.
-    The operator configures it, 60 seconds by default. It counts only while the checks component waits for that
-    byte. So it doesn't apply to a request without a body, to a wait, or to the checks component's own work after
-    the body ends. If no byte comes within the idle time, the checks component answers 408 with REQUEST_TIMEOUT and
+    The operator configures it, 60 seconds by default. It counts while the checks component waits for that byte.
+    It also counts while an open connection waits for its next request. A connection that starts none within it
+    closes without an answer. It doesn't apply to a wait, or to the checks component's own work after a body
+    ends. If no byte comes within the idle time, the checks component answers 408 with REQUEST_TIMEOUT and
     closes the connection. A connection drops when it ends before the whole body arrives, for example when the
     client's network fails. Then no answer reaches the client at all. Either way, the checks component keeps
     nothing of the body. So if the client's network fails during an upload, the upload stays open for at most the
     idle time after its last byte. Without the idle time, it could stay open until the configured time for one
-    upload ends. The checks component refuses to start when the idle time isn't positive, or isn't shorter than the
-    configured time for one upload. Its log records each request that it closes this way, with its client.
+    request body ends. The checks component refuses to start when the idle time isn't positive, or isn't shorter
+    than the configured time for one request body.
+    Its log records each request that it closes this way, with its client.
+
+
+    **Slow senders.** Every request's body must arrive whole within the configured time for one request body, counted
+    from the end of its headers. That time is 10 minutes by default. So a JSON body has as much time as an upload. A
+    body that takes longer gets 408 with REQUEST_TIMEOUT, and the checks component keeps nothing of it.
+
+
+    Each byte of a request's line and headers must come within the header time of the one before, 10 seconds by default.
+    Headers that come late close the connection without an answer. The line and headers hold at most 16 KiB, or the
+    request gets 431 with REQUEST_HEADERS_TOO_LARGE. The checks component refuses to start when the header time isn't
+    positive.
+
+
+    The request's line and headers decide some refusals, such as a 401, a 404 or a 429. Each of those comes before the
+    checks component reads the body, and then it closes the connection. A client that is still sending may see the
+    connection reset before it reads the answer. It treats the reset as a lost answer. A client may send `Expect:
+    100-continue` with a body, so that a refusal comes before the body. The log records each connection that the checks
+    component closes for a bound, with its client when the key names one.
 
 
     **What isolation stops, and what it doesn't.** No agent holds a client key. So during its run, an agent never
@@ -177,7 +207,8 @@ paths:
         until each archive that the request declares has arrived. The final workspace is always one of them, and the
         check files and the golden results are others when the task has them. Each archive's upload must start by the
         score's archives_due_at: the configured time from the score's creation, 10 minutes by default. Each upload
-        must then end within the configured time for one upload, also 10 minutes by default. An archive arrives only
+        must then arrive within the configured time for one request body, also 10 minutes by default.
+        An archive arrives only
         through an upload to this score. Each archive's digest comes with its declared size. The checks component
         reserves those bytes when it creates the score, from the client's quota and from its store. It frees them when
         the score's archives are deleted. It checks the request first. A size that no wait can make fit gets
@@ -233,6 +264,8 @@ paths:
           $ref: '#/components/responses/Unprocessable'
         '429':
           $ref: '#/components/responses/CreateTooManyRequests'
+        '431':
+          $ref: '#/components/responses/RequestHeadersTooLarge'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
         '500':
@@ -265,6 +298,8 @@ paths:
           $ref: '#/components/responses/NotAcceptable'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '431':
+          $ref: '#/components/responses/RequestHeadersTooLarge'
         '500':
           $ref: '#/components/responses/InternalError'
   /scores/validate:
@@ -318,6 +353,8 @@ paths:
           $ref: '#/components/responses/ValidationUnprocessable'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '431':
+          $ref: '#/components/responses/RequestHeadersTooLarge'
         '500':
           $ref: '#/components/responses/InternalError'
   /scores/{score_id}:
@@ -361,6 +398,8 @@ paths:
           $ref: '#/components/responses/NotAcceptable'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '431':
+          $ref: '#/components/responses/RequestHeadersTooLarge'
         '500':
           $ref: '#/components/responses/InternalError'
   /scores/{score_id}/archives/{archive_kind}:
@@ -381,8 +420,9 @@ paths:
         or whose archives_due_at has passed when the upload starts, gets UPLOADS_CLOSED. A new upload of an archive
         that already has an upload open ends that upload, which keeps nothing, and then starts. A client that already
         has its configured cap of uploads open, 4 by default, gets RATE_LIMITED for another. An upload that started
-        before archives_due_at must end within the configured time for one upload, 10 minutes by default. If it
-        doesn't end in time, the checks component closes it. A score that still misses an archive after
+        before archives_due_at must arrive whole within the configured time for one request body, 10 minutes by
+        default. If it doesn't, the checks component answers 408 with REQUEST_TIMEOUT and closes it.
+        A score that still misses an archive after
         archives_due_at, with no upload open, fails with INPUTS_NOT_RECEIVED. A Content-Length that differs from the
         declared size gets DIGEST_MISMATCH before the body is read. A body longer or shorter than its declared size
         gets DIGEST_MISMATCH. The checks component stops reading a body once it passes its declared size, and never
@@ -434,6 +474,8 @@ paths:
           $ref: '#/components/responses/UploadUnprocessable'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '431':
+          $ref: '#/components/responses/RequestHeadersTooLarge'
         '500':
           $ref: '#/components/responses/InternalError'
   /scores/{score_id}/cancel:
@@ -472,6 +514,8 @@ paths:
           $ref: '#/components/responses/NotAcceptable'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '431':
+          $ref: '#/components/responses/RequestHeadersTooLarge'
         '500':
           $ref: '#/components/responses/InternalError'
 components:
@@ -1175,7 +1219,7 @@ components:
           nullable: true
           description: >-
             The last moment when an upload to the score may start. An upload that started in time may end after it,
-            within the configured time for one upload. Null once every declared archive has arrived
+            within the configured time for one request body. Null once every declared archive has arrived
         archives_received_at:
           type: string
           format: date-time
@@ -1282,6 +1326,7 @@ components:
         - SCORE_NEEDS_NEWER_VERSION
         - PAYLOAD_TOO_LARGE
         - RATE_LIMITED
+        - REQUEST_HEADERS_TOO_LARGE
         - QUOTA_EXCEEDED
         - STORE_FULL
         - INTERNAL_ERROR
@@ -1442,8 +1487,10 @@ components:
             field: Content-Type
     RequestTimeout:
       description: >-
-        No byte of the request's body arrived within the checks component's idle time, so it closed the request and
-        kept nothing of the body. A client whose network failed gets no answer at all
+        The request's body sent no byte for the checks component's idle time, or didn't arrive whole within the
+        configured time for one request body. So the checks component closed the request and kept
+        nothing of the body. A client whose
+        network failed gets no answer at all
       content:
         application/problem+json:
           schema:
@@ -1476,7 +1523,8 @@ components:
       description: >-
         RATE_LIMITED: the caller sends requests too fast, or has too many waits or uploads open. A request
         with a working key counts only against that key. Requests without a working key share one limit of
-        their own, so a key guesser can't slow a client.
+        their own, so a key guesser can't use up a client's limit. It can still hold connections: the checks API
+        has no cap on them, and only its loopback address limits who connects.
       headers:
         Retry-After:
           $ref: '#/components/headers/RetryAfter'
@@ -1491,7 +1539,9 @@ components:
       description: >-
         RATE_LIMITED: the caller sends requests too fast, or has too many waits or uploads open. A request
         with a working key counts only against that key. Requests without a working key share one limit of
-        their own, so a key guesser can't slow a client. QUOTA_EXCEEDED: a new score would pass one of the
+        their own, so a key guesser can't use up a client's limit. It can still hold connections: the checks API
+        has no cap on them, and only its loopback address limits who connects.
+        QUOTA_EXCEEDED: a new score would pass one of the
         client's two configured quotas, on unfinished scores or on bytes of declared archives. A later retry
         may pass. Archives that the whole byte quota can't hold get ARCHIVE_TOO_LARGE instead
       headers:
@@ -1603,6 +1653,21 @@ components:
               $ref: '#/components/examples/LimitTooHighProblem'
             archiveTooLarge:
               $ref: '#/components/examples/ArchiveTooLargeProblem'
+    RequestHeadersTooLarge:
+      description: >-
+        The request's line and headers hold more than 16 KiB. So the checks component refused the request before it
+        read the body, and closed the connection
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: tag:strgm-ai.com,2026:code-checks:problem:request-headers-too-large
+            title: The request's headers are too large
+            status: 431
+            detail: The request's line and headers hold at most 16 KiB
+            code: REQUEST_HEADERS_TOO_LARGE
+            field: null
     ServiceUnavailable:
       description: >-
         STORE_FULL: the store's volume has less free space than a new score's declared bytes need, although the
