@@ -259,9 +259,9 @@ paths:
         '408':
           $ref: '#/components/responses/RequestTimeout'
         '413':
-          $ref: '#/components/responses/PayloadTooLarge'
+          $ref: '#/components/responses/JsonPayloadTooLarge'
         '415':
-          $ref: '#/components/responses/UnsupportedMediaType'
+          $ref: '#/components/responses/JsonUnsupportedMediaType'
         '422':
           $ref: '#/components/responses/Unprocessable'
         '429':
@@ -293,7 +293,7 @@ paths:
                 one:
                   $ref: '#/components/examples/ScoreListWithOne'
         '400':
-          $ref: '#/components/responses/BadRequest'
+          $ref: '#/components/responses/ListBadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '406':
@@ -353,9 +353,9 @@ paths:
         '408':
           $ref: '#/components/responses/RequestTimeout'
         '413':
-          $ref: '#/components/responses/PayloadTooLarge'
+          $ref: '#/components/responses/JsonPayloadTooLarge'
         '415':
-          $ref: '#/components/responses/UnsupportedMediaType'
+          $ref: '#/components/responses/JsonUnsupportedMediaType'
         '422':
           $ref: '#/components/responses/ValidationUnprocessable'
         '429':
@@ -1411,6 +1411,20 @@ components:
               $ref: '#/components/examples/UnknownFieldProblem'
             unsupportedVersion:
               $ref: '#/components/examples/UnsupportedVersionProblem'
+    ListBadRequest:
+      description: >-
+        The request isn't valid. INVALID_REQUEST: a parameter breaks the document's rules, or a parameter or header
+        is missing. UNSUPPORTED_VERSION: the checks component doesn't support the version that the Checks-Version
+        header names.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            missingCorrelationId:
+              $ref: '#/components/examples/MissingCorrelationIdProblem'
+            unsupportedVersion:
+              $ref: '#/components/examples/UnsupportedVersionProblem'
     Unauthorized:
       description: The request has no key, or a key that doesn't work
       headers:
@@ -1492,6 +1506,19 @@ components:
             detail: The final workspace's upload takes application/gzip
             code: UNSUPPORTED_MEDIA_TYPE
             field: Content-Type
+    JsonUnsupportedMediaType:
+      description: The body's media type isn't application/json, which the operation takes
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: tag:strgm-ai.com,2026:code-checks:problem:unsupported-media-type
+            title: The body's media type isn't supported here
+            status: 415
+            detail: This operation takes application/json
+            code: UNSUPPORTED_MEDIA_TYPE
+            field: Content-Type
     RequestTimeout:
       description: >-
         The request's body sent no byte for the checks component's idle time, or didn't arrive whole within the
@@ -1511,9 +1538,8 @@ components:
             field: null
     PayloadTooLarge:
       description: >-
-        The body is larger than the checks component's configured limit for the operation, which
-        max_body_bytes gives. A JSON body's limit is 16 MiB by default. So a setting that an operator leaves
-        out still has a limit
+        The archive is larger than the checks component's configured limit for an upload, which max_body_bytes
+        gives. That limit is 2 GiB by default. So a setting that an operator leaves out still has a limit
       content:
         application/problem+json:
           schema:
@@ -1526,6 +1552,22 @@ components:
             code: PAYLOAD_TOO_LARGE
             field: null
             max_body_bytes: 2147483648
+    JsonPayloadTooLarge:
+      description: >-
+        The JSON body is larger than the checks component's configured limit for a JSON body, which max_body_bytes
+        gives. That limit is 16 MiB by default. So a setting that an operator leaves out still has a limit
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: tag:strgm-ai.com,2026:code-checks:problem:payload-too-large
+            title: The body is too large
+            status: 413
+            detail: The checks component takes JSON bodies of at most 16 MiB
+            code: PAYLOAD_TOO_LARGE
+            field: null
+            max_body_bytes: 16777216
     TooManyRequests:
       description: >-
         RATE_LIMITED: the caller sends requests too fast, or has too many waits or uploads open. A request
@@ -1611,8 +1653,8 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
           examples:
-            unknownField:
-              $ref: '#/components/examples/UnknownFieldProblem'
+            invalidScoreId:
+              $ref: '#/components/examples/InvalidScoreIdProblem'
             unsupportedVersion:
               $ref: '#/components/examples/UnsupportedVersionProblem'
             digestMismatch:
@@ -1634,8 +1676,8 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
           examples:
-            unknownField:
-              $ref: '#/components/examples/UnknownFieldProblem'
+            invalidScoreId:
+              $ref: '#/components/examples/InvalidScoreIdProblem'
             unsupportedVersion:
               $ref: '#/components/examples/UnsupportedVersionProblem'
             scoreNeedsNewerVersion:
@@ -2217,6 +2259,24 @@ components:
         detail: The checks component doesn't know this field
         code: INVALID_REQUEST
         field: checks[0].retry_count
+    InvalidScoreIdProblem:
+      summary: A request whose score_id isn't a UUID
+      value:
+        type: tag:strgm-ai.com,2026:code-checks:problem:invalid-request
+        title: The request isn't valid
+        status: 400
+        detail: The score's id must be a UUID
+        code: INVALID_REQUEST
+        field: score_id
+    MissingCorrelationIdProblem:
+      summary: A list without its correlation_id
+      value:
+        type: tag:strgm-ai.com,2026:code-checks:problem:invalid-request
+        title: The request isn't valid
+        status: 400
+        detail: The list needs the correlation_id parameter
+        code: INVALID_REQUEST
+        field: correlation_id
     UnsupportedVersionProblem:
       summary: A request that names a version that the checks component doesn't support
       value:
