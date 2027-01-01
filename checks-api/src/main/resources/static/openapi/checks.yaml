@@ -217,7 +217,7 @@ paths:
         An archive arrives only
         through an upload to this score. Each archive's digest comes with its declared size. The checks component
         reserves those bytes when it creates the score, from the client's quota and from its store. It frees them when
-        the score's archives are deleted. It checks the request first. A size that no wait can make fit gets
+        the score's archives are deleted. It validates the request first. A size that no wait can make fit gets
         ARCHIVE_TOO_LARGE. That's an archive's size over the upload's limit, or the score's archives together over the
         client's whole byte quota or over the store's size. Only then does it reserve, so QUOTA_EXCEEDED and
         STORE_FULL, which a later retry may pass, come last. A request repeated with the same idempotency key gets the
@@ -318,22 +318,33 @@ paths:
       description: >-
         Validates a score's request as createScore would, but creates and reserves nothing. So before an agent's run,
         a client learns whether the checks component would refuse the request at that moment. A client such as ACE
-        then stops that run before it starts. The body leaves out the final workspace, which exists only after the
-        run. It takes createScore's body limit. The same configured ceilings hold for every client, but
-        ARCHIVE_TOO_LARGE also depends on the client's own byte quota. A request that passes every rule gets 204. A
-        204 covers only the checks component's own rules at that moment, judged from the request and its
-        configuration. It doesn't cover the final workspace's size, which only createScore judges. So after a long
-        run, createScore may still refuse the final workspace with ARCHIVE_TOO_LARGE. The checks component looks up no
-        host and pulls no image. So createScore may also refuse the request if the operator changes a setting first. A
-        check may also end NOT_ATTEMPTED later: the sandbox API may refuse a limit, or an image or its program may be
-        missing. A refusal comes with the same problem details that createScore would send, with the same `field`, and
-        it reveals no more. When a request breaks several rules, the answer names one. A 400 for a body that breaks
-        the document comes first. Then come the 422s: the scoring method, then each check in the request's order, then
-        the archives. Within one check, the fields come in the schema's order. The 400 means INVALID_REQUEST or
-        UNSUPPORTED_VERSION. The 408 means REQUEST_TIMEOUT. The 422 means SCORING_METHOD_UNKNOWN, HOST_NOT_ALLOWED,
-        IMAGE_NOT_ALLOWED, LIMIT_TOO_HIGH or ARCHIVE_TOO_LARGE. QUOTA_EXCEEDED and STORE_FULL depend on the moment, so
-        only createScore sends them. The 429 means RATE_LIMITED. A validation counts against the client's rate limit,
-        as any request does. A client accepts application/problem+json, since a refusal comes in that type.
+        then fails that run before its agent starts.
+
+
+        The body leaves out the final workspace, which exists only after the run. It takes createScore's body limit.
+        The same configured ceilings hold for every client, but ARCHIVE_TOO_LARGE also depends on the client's own
+        byte quota.
+
+
+        A request that passes every rule gets 204. A 204 covers only the checks component's own rules at that moment,
+        judged from the request and its configuration. It doesn't cover the final workspace's size, which only
+        createScore judges. So after a long run, createScore may still refuse the final workspace with
+        ARCHIVE_TOO_LARGE. The checks component looks up no host and pulls no image. So createScore may also refuse
+        the request if the operator changes a setting first. A check may end NOT_ATTEMPTED later too. The sandbox API
+        may refuse a limit, or an image or its program may be missing.
+
+
+        A refusal comes with the same problem details that createScore would send, with the same `field`, and it
+        reveals no more. When a request breaks several rules, the answer names one. A 400 for a body that breaks the
+        document comes first. Then come the 422s: the scoring method, then each check in the request's order, then the
+        archives. Within one check, the fields come in the schema's order.
+
+
+        The 400 means INVALID_REQUEST or UNSUPPORTED_VERSION. The 408 means REQUEST_TIMEOUT. The 422 means
+        SCORING_METHOD_UNKNOWN, HOST_NOT_ALLOWED, IMAGE_NOT_ALLOWED, LIMIT_TOO_HIGH or ARCHIVE_TOO_LARGE.
+        QUOTA_EXCEEDED and STORE_FULL depend on the moment, so only createScore sends them. The 429 means
+        RATE_LIMITED. A validation counts against the client's rate limit, as any request does. A client accepts
+        application/problem+json, since a refusal comes in that type.
       parameters:
         - $ref: '#/components/parameters/ChecksVersion'
       requestBody:
@@ -1690,7 +1701,7 @@ components:
               $ref: '#/components/examples/ScoreNeedsNewerVersionProblem'
     ValidationUnprocessable:
       description: >-
-        The request is valid, but createScore would refuse it now. The codes are SCORING_METHOD_UNKNOWN,
+        createScore would refuse the request now. The codes are SCORING_METHOD_UNKNOWN,
         HOST_NOT_ALLOWED, IMAGE_NOT_ALLOWED, LIMIT_TOO_HIGH and ARCHIVE_TOO_LARGE. Each means what it means for
         createScore, with the same `field`
       content:
