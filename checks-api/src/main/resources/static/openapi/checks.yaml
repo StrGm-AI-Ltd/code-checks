@@ -326,8 +326,8 @@ paths:
         the archives. Within one check, the fields come in the schema's order. The 400 means INVALID_REQUEST or
         UNSUPPORTED_VERSION. The 408 means REQUEST_TIMEOUT. The 422 means SCORING_METHOD_UNKNOWN, HOST_NOT_ALLOWED,
         IMAGE_NOT_ALLOWED, LIMIT_TOO_HIGH or ARCHIVE_TOO_LARGE. QUOTA_EXCEEDED and STORE_FULL depend on the moment, so
-        only createScore sends them. The 429 means RATE_LIMITED. A client accepts application/problem+json, since a
-        refusal comes in that type.
+        only createScore sends them. The 429 means RATE_LIMITED. A validation counts against the client's rate limit,
+        as any request does. A client accepts application/problem+json, since a refusal comes in that type.
       parameters:
         - $ref: '#/components/parameters/ChecksVersion'
       requestBody:
