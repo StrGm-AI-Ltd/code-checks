@@ -269,7 +269,7 @@ paths:
         '415':
           $ref: '#/components/responses/JsonUnsupportedMediaType'
         '422':
-          $ref: '#/components/responses/Unprocessable'
+          $ref: '#/components/responses/CreateUnprocessable'
         '429':
           $ref: '#/components/responses/CreateTooManyRequests'
         '431':
@@ -1471,7 +1471,7 @@ components:
             detail: null
             code: SCORE_NOT_FOUND
             field: score_id
-    Unprocessable:
+    CreateUnprocessable:
       description: >-
         The request is valid, but the checks component can't do what it asks. IDEMPOTENCY_KEY_REUSED: the
         idempotency key came before with another body. SCORING_METHOD_UNKNOWN: no installed scoring method has
