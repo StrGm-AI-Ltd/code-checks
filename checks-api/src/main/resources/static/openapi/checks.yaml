@@ -226,9 +226,11 @@ paths:
         validate the request first, without creating anything, with validateScoreRequest. When a request breaks
         several rules, the answer names one. The refusals that the request's line and headers decide come first,
         UNSUPPORTED_VERSION among them. The order within that group isn't stated. Then comes a 413 for a body that
-        passes its limit while it's read. Then comes a 400 for a body that breaks the document's rules.
-        IDEMPOTENCY_KEY_IN_USE and IDEMPOTENCY_KEY_REUSED come next. Then come the 422s: the scoring method, then each
-        check in the request's order, then the archives. Within one check, the fields come in the schema's order.
+        passes its limit while it's read. Then comes a 400 for a body that breaks the document's rules. The
+        idempotency answers come next. A retry with the same key and body gets its first response again, before any
+        other 422, QUOTA_EXCEEDED or STORE_FULL. Otherwise IDEMPOTENCY_KEY_IN_USE or IDEMPOTENCY_KEY_REUSED refuses
+        it. Then come the 422s: the scoring method, then each check in the request's order, then the archives. Within
+        one check, the fields come in the schema's order.
       parameters:
         - $ref: '#/components/parameters/ChecksVersion'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -571,9 +573,10 @@ components:
       description: >-
         A key that the client chooses for this request. It's scoped to the calling key, the method and the path, and
         the checks component keeps it for 48 hours. A retry with the same key and body gets the first response again,
-        but only if that response created a score. A request that created nothing isn't kept, so its retry runs again.
-        A retry with the other key of a rotation makes a second score, so a client finishes its retries before it
-        retires a key
+        but only if that response created a score. The record of that response is written in the same step as the
+        score, and it lasts its 48 hours across a restart. A request that created nothing isn't kept, so its retry
+        runs again. A retry with the other key of a rotation makes a second score, so a client finishes its retries
+        before it retires a key
       schema:
         $ref: '#/components/schemas/IdempotencyKey'
     MaxWaitSeconds:
