@@ -1608,9 +1608,10 @@ components:
     TooManyRequests:
       description: >-
         RATE_LIMITED: the caller sends more requests a second than its limit, 10 by default, or has too many waits or
-        uploads open. A request with a working key counts only against that key. Requests without a working key share
-        one limit of their own, so a key guesser can't use up a client's limit. It can still hold connections: the
-        checks API has no cap on them, and only its loopback address limits who connects.
+        uploads open. A request with a working key counts against its client, whichever of the client's keys it uses.
+        Requests without a working key share one limit of their own, so a key guesser can't use up a client's limit.
+        It can still hold connections: the checks API has no cap on them, and only its loopback address limits who
+        connects.
       headers:
         Retry-After:
           $ref: '#/components/headers/RetryAfter'
@@ -1624,11 +1625,12 @@ components:
     CreateTooManyRequests:
       description: >-
         RATE_LIMITED: the caller sends more requests a second than its limit, 10 by default, or has too many waits or
-        uploads open. A request with a working key counts only against that key. Requests without a working key share
-        one limit of their own, so a key guesser can't use up a client's limit. It can still hold connections: the
-        checks API has no cap on them, and only its loopback address limits who connects. QUOTA_EXCEEDED: a new score
-        would pass one of the client's two configured quotas, on unfinished scores or on bytes of declared archives. A
-        later retry may pass. Archives that the whole byte quota can't hold get ARCHIVE_TOO_LARGE instead
+        uploads open. A request with a working key counts against its client, whichever of the client's keys it uses.
+        Requests without a working key share one limit of their own, so a key guesser can't use up a client's limit.
+        It can still hold connections: the checks API has no cap on them, and only its loopback address limits who
+        connects. QUOTA_EXCEEDED: a new score would pass one of the client's two configured quotas, on unfinished
+        scores or on bytes of declared archives. A later retry may pass. Archives that the whole byte quota can't hold
+        get ARCHIVE_TOO_LARGE instead
       headers:
         Retry-After:
           $ref: '#/components/headers/RetryAfter'
