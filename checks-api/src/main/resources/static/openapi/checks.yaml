@@ -1707,14 +1707,13 @@ components:
               $ref: '#/components/examples/IdempotencyKeyInUseProblem'
     UploadBadRequest:
       description: >-
-        The request or its archive isn't valid. INVALID_REQUEST: a field breaks the document's rules, or is
-        unknown, or an enum's value is unknown. The same code covers a body that can't be read, a parameter of
-        the wrong type, and a missing parameter or header. UNSUPPORTED_VERSION: the checks component doesn't
-        support the version that the Checks-Version header names. SCORE_NEEDS_NEWER_VERSION: a newer minor
-        version created the score, and the request names an older one. DIGEST_MISMATCH: the archive doesn't
-        match its declared digest or size. ARCHIVE_REFUSED: the archive holds an entry that the sandbox API's
-        rules for an archive refuse, or it goes over the configured bounds once unpacked. A problem's detail
-        never quotes a path or a name from an archive, because the archive's author chose them.
+        The request or its archive isn't valid. INVALID_REQUEST: a parameter breaks the document's rules, or a
+        parameter or header is missing. UNSUPPORTED_VERSION: the checks component doesn't support the version that the
+        Checks-Version header names. SCORE_NEEDS_NEWER_VERSION: a newer minor version created the score, and the
+        request names an older one. DIGEST_MISMATCH: the archive doesn't match its declared digest or size.
+        ARCHIVE_REFUSED: the archive holds an entry that the sandbox API's rules for an archive refuse, or it goes
+        over the configured bounds once unpacked. A problem's detail never quotes a path or a name from an archive,
+        because the archive's author chose them.
       content:
         application/problem+json:
           schema:
@@ -1732,12 +1731,10 @@ components:
               $ref: '#/components/examples/ScoreNeedsNewerVersionProblem'
     ScoreBadRequest:
       description: >-
-        The request isn't valid, or the score is newer than the request's version. INVALID_REQUEST: a field
-        breaks the document's rules, or is unknown, or an enum's value is unknown. The same code covers a body
-        that can't be read, a parameter of the wrong type, and a missing parameter or header.
-        UNSUPPORTED_VERSION: the checks component doesn't support the version that the Checks-Version header
-        names. SCORE_NEEDS_NEWER_VERSION: a newer minor version created the score, and the request names an
-        older one.
+        The request isn't valid, or the score is newer than the request's version. INVALID_REQUEST: a parameter breaks
+        the document's rules, or a parameter or header is missing. UNSUPPORTED_VERSION: the checks component doesn't
+        support the version that the Checks-Version header names. SCORE_NEEDS_NEWER_VERSION: a newer minor version
+        created the score, and the request names an older one.
       content:
         application/problem+json:
           schema:
