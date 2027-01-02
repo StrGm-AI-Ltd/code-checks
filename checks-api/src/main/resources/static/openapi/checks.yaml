@@ -113,12 +113,12 @@ info:
     **The store for archives.** The store's size is configured, 100 GiB by default, on a volume that only the checks
     component writes to. The checks component refuses to start when the clients' byte quotas add up to more than the
     store's size. So one client's reserved bytes never take another client's room. The checks component also refuses to
-    start when a client has no byte quota, or no quota of unfinished scores. Creating a score checks the client's quotas
-    and the store, and reserves the archives' declared bytes, in one step. So two scores created at the same moment
-    can't both take the last bytes. An archive has at most one upload open: a new upload ends the open one first. So it
-    never writes more than its reserved bytes. A score's bytes are freed when its archives are deleted, and only after
-    its open uploads end, not when its state changes. At startup, the checks component deletes the archives of every
-    ended score that still has them.
+    start when a client's byte quota or its quota of unfinished scores is missing or isn't positive. Creating a score
+    checks the client's quotas and the store, and reserves the archives' declared bytes, in one step. So two scores
+    created at the same moment can't both take the last bytes. An archive has at most one upload open: a new upload ends
+    the open one first. So it never writes more than its reserved bytes. A score's bytes are freed when its archives are
+    deleted, and only after its open uploads end, not when its state changes. At startup, the checks component deletes
+    the archives of every ended score that still has them.
 
 
     **Body limits.** A JSON body holds at most a configured size, 16 MiB by default. An upload holds at most a
