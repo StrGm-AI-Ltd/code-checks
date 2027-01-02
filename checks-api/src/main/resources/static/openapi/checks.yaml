@@ -35,7 +35,7 @@ info:
     anything changes.
 
 
-    **Isolation.** Each check runs in a new sandbox, through the sandbox API 1.2, with the checks component's own
+    **Isolation.** Each check runs in a new sandbox, through the sandbox API 1.3, with the checks component's own
     service key for that API. The checks component puts none of its keys in a check's sandbox. A client puts no
     credential in a check's command, check files or final workspace, because anything there can come back in the
     output. A check's sandbox starts from the check's image, pinned by its digest: the SHA-256 hash that names the
@@ -107,9 +107,11 @@ info:
     `gradle`, is looked up in `PATH`. A missing program under `/workspace/`, such as `./gradlew`, is the final
     workspace's fault, so its check is FAILED. Any other missing program gives CHECK_NOT_RUNNABLE, with the cause
     PROGRAM_NOT_IN_IMAGE. Without a working directory, the sandbox API's COMMAND_CANNOT_START means that the program
-    is missing. A score's scoring method is pinned by its digest when the score is created. A score's archives are
-    deleted when the score ends. Only their digests and declared sizes stay, with what a FULL check's evidence quotes
-    from them.
+    is missing. A sandbox that the sandbox API fails for its image's labels, or because its image blocks a read-only
+    place, also gives CHECK_NOT_RUNNABLE. The cause is then IMAGE_LABELS_TOO_LARGE or IMAGE_BLOCKS_READ_ONLY_PLACE,
+    which the check's author fixes. A score's scoring method is pinned by its digest when the score is created. A
+    score's archives are deleted when the score ends. Only their digests and declared sizes stay, with what a FULL
+    check's evidence quotes from them.
 
 
     **The store for archives.** The store's size is configured, 100 GiB by default, on a volume that only the checks
@@ -1167,20 +1169,25 @@ components:
         isn't in its image, which the check's author fixes. IMAGE_NOT_ALLOWED: the registries' ceiling no longer
         allows its image. HOST_NOT_ALLOWED: the hosts' ceiling no longer allows a host of its allowlist.
         LIMIT_NOT_ALLOWED: one of its limits is above the operator's maximum, or the sandbox API refused it as too
-        high. The operator fixes the last three
-      enum: [PROGRAM_NOT_IN_IMAGE, IMAGE_NOT_ALLOWED, HOST_NOT_ALLOWED, LIMIT_NOT_ALLOWED]
+        high. The operator fixes those three. IMAGE_BLOCKS_READ_ONLY_PLACE: its image holds a link or a file at a
+        read-only place's path, such as `/read-only`. IMAGE_LABELS_TOO_LARGE: its image's labels go over the sandbox
+        API's limits. The check's author fixes those two, which the sandbox API calls the image's fault
+      enum: [PROGRAM_NOT_IN_IMAGE, IMAGE_NOT_ALLOWED, HOST_NOT_ALLOWED, LIMIT_NOT_ALLOWED, IMAGE_BLOCKS_READ_ONLY_PLACE,
+             IMAGE_LABELS_TOO_LARGE]
     NullableNotRunnableCause:
       type: string
       nullable: true
       description: A NotRunnableCause, set only with CHECK_NOT_RUNNABLE, and otherwise null
-      enum: [PROGRAM_NOT_IN_IMAGE, IMAGE_NOT_ALLOWED, HOST_NOT_ALLOWED, LIMIT_NOT_ALLOWED, null]
+      enum: [PROGRAM_NOT_IN_IMAGE, IMAGE_NOT_ALLOWED, HOST_NOT_ALLOWED, LIMIT_NOT_ALLOWED, IMAGE_BLOCKS_READ_ONLY_PLACE,
+             IMAGE_LABELS_TOO_LARGE, null]
     CommandState:
       type: string
       description: >-
         How the check's command ended. EXITED, with its exit code. TIME_LIMIT and MEMORY_LIMIT when that limit ended
         it, and then the check FAILED. The sandbox API's other ends make the check NOT_ATTEMPTED: KILLED by a cancel
         gives CANCELED, and SANDBOX_STOPPED or LOST gives SANDBOX_FAILURE. So does a sandbox that couldn't start with
-        its controls, or with its image's labels. A program that doesn't exist (COMMAND_CANNOT_START) follows the rule
+        its controls. One that failed for its image's labels, or because its image blocks a read-only place, gives
+        CHECK_NOT_RUNNABLE. A program that doesn't exist (COMMAND_CANNOT_START) follows the rule
         in the introduction's Outcomes: FAILED under `/workspace/`, and otherwise CHECK_NOT_RUNNABLE
       enum: [EXITED, TIME_LIMIT, MEMORY_LIMIT]
     CheckEvidence:
