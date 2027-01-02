@@ -21,6 +21,8 @@ import com.strgmai.checks.api.model.NotAttemptedReason;
 import com.strgmai.checks.api.model.Problem;
 import com.strgmai.checks.api.model.Score;
 import com.strgmai.checks.api.model.ScoreValidationRequest;
+import com.strgmai.checks.api.model.ScoringMethod;
+import com.strgmai.checks.api.model.ScoringMethodList;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -85,9 +87,13 @@ class ResponseEvolutionTest {
     private static final String HELD_OUT_FAILURE_MESSAGE =
             "The ledger's balances are wrong after some transfers";
 
+    private static final String POINTS_FRACTION = "points-fraction";
+
     private static final String FAILURE_CATEGORY = "failure_category";
 
     private static final String CATEGORY_FROM_A_LATER_VERSION = "CATEGORY_FROM_A_LATER_VERSION";
+
+    private static final String POINTS_FRACTION_VERSION = "1.0.0";
 
     @Test
     void springsConverterReadsTheExampleScoreWithWhatALaterVersionAdds() throws IOException {
@@ -138,6 +144,25 @@ class ResponseEvolutionTest {
         assertThat(outcomeFor(score, UNIT_TESTS_CHECK_ID).getFailureCategory())
                 .isEqualTo(FailureCategory.UNKNOWN_DEFAULT_OPEN_API);
         assertThat(outcomeFor(score, BUILD_CHECK_ID).getFailureCategory()).isNull();
+    }
+
+    @Test
+    void springsConverterReadsTheScoringMethodsWithWhatALaterVersionAdds() throws IOException {
+        final var scoringMethodsJson = documentExample("ScoringMethodListWithOne");
+        final var scoringMethodJson = (ObjectNode) scoringMethodsJson.get("scoring_methods").get(0);
+        scoringMethodJson.put(ADDED_PROPERTY, "any value");
+        final var converter = new JacksonJsonHttpMessageConverter();
+        final var inputMessage = jsonMessage(scoringMethodsJson.toString());
+
+        final var scoringMethods = (ScoringMethodList) converter.read(
+                ScoringMethodList.class,
+                inputMessage
+        );
+
+        assertThat(scoringMethods.getScoringMethods())
+                .singleElement()
+                .extracting(ScoringMethod::getName, ScoringMethod::getVersion)
+                .containsExactly(POINTS_FRACTION, POINTS_FRACTION_VERSION);
     }
 
     @Test

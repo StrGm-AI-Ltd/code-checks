@@ -600,6 +600,40 @@ paths:
           $ref: '#/components/responses/RequestHeadersTooLarge'
         '500':
           $ref: '#/components/responses/InternalError'
+  /scoring-methods:
+    get:
+      tags: [Scoring methods]
+      operationId: listScoringMethods
+      summary: The scoring methods that the checks component has installed
+      description: >-
+        Each installed scoring method, by its name and version, with its plugin's digest and a description of how its
+        score adds up. A score names a method by its name and version, and pins that digest when it's created. Version
+        1.0 installs one, `points-fraction` 1.0.0. The list is an object, so paging can come in a minor version. The
+        400 means INVALID_REQUEST or UNSUPPORTED_VERSION. The 429 means RATE_LIMITED.
+      parameters:
+        - $ref: '#/components/parameters/ChecksVersion'
+      responses:
+        '200':
+          description: The installed scoring methods
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScoringMethodList'
+              examples:
+                pointsFraction:
+                  $ref: '#/components/examples/ScoringMethodListWithOne'
+        '400':
+          $ref: '#/components/responses/ScoringMethodsBadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '431':
+          $ref: '#/components/responses/RequestHeadersTooLarge'
+        '500':
+          $ref: '#/components/responses/InternalError'
 components:
   securitySchemes:
     clientKey:
@@ -1009,6 +1043,28 @@ components:
           $ref: '#/components/schemas/ScoringMethodVersion'
         content_digest:
           $ref: '#/components/schemas/Sha256Digest'
+    ScoringMethod:
+      type: object
+      description: An installed scoring method. A response's schema, so it may gain properties in a minor version
+      required: [name, version, content_digest, description]
+      properties:
+        name:
+          $ref: '#/components/schemas/ScoringMethodName'
+        version:
+          $ref: '#/components/schemas/ScoringMethodVersion'
+        content_digest:
+          $ref: '#/components/schemas/Sha256Digest'
+        description:
+          type: string
+          description: How the method's score adds up. Plain text, never read as Markdown or HTML
+    ScoringMethodList:
+      type: object
+      required: [scoring_methods]
+      properties:
+        scoring_methods:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScoringMethod'
     ArchiveSizeBytes:
       type: integer
       format: int64
@@ -1538,6 +1594,17 @@ components:
           examples:
             missingCorrelationId:
               $ref: '#/components/examples/MissingCorrelationIdProblem'
+            unsupportedVersion:
+              $ref: '#/components/examples/UnsupportedVersionProblem'
+    ScoringMethodsBadRequest:
+      description: >-
+        The request isn't valid. INVALID_REQUEST: the Checks-Version header is missing or malformed.
+        UNSUPPORTED_VERSION: the checks component doesn't support the version that the header names.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
             unsupportedVersion:
               $ref: '#/components/examples/UnsupportedVersionProblem'
     Unauthorized:
@@ -2251,6 +2318,16 @@ components:
             total_percent: 40.0
             created_at: '2026-12-25T10:00:00Z'
             ended_at: '2026-12-25T10:01:25Z'
+    ScoringMethodListWithOne:
+      summary: Version 1.0's one scoring method
+      value:
+        scoring_methods:
+          - name: points-fraction
+            version: 1.0.0
+            content_digest: sha256:2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d0f2a4c6e8b1d3f
+            description: >-
+              The points that the checks got, divided by the points that all of them could get, times 100. A
+              NOT_ATTEMPTED check counts 0 of its points, so a check that didn't run still counts in the total
     DigestMismatchProblem:
       summary: An archive that doesn't match its declared digest
       value:
