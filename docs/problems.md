@@ -134,6 +134,7 @@ the first request. A new request needs a new key.
 ### scoring-method-unknown
 
 Code `SCORING_METHOD_UNKNOWN`. No installed scoring method has the request's name and version.
+`GET /scoring-methods` lists the installed methods, each with its name and version.
 
 ### host-not-allowed
 

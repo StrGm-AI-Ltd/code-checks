@@ -60,4 +60,4 @@ under the Apache License 2.0, and each dependency is under its own license.
 
 [design]: https://github.com/StrGm-AI-Ltd/agentic-coding-evaluation/wiki/ACE-v2-Domain-Model
 [contract]: checks-api/src/main/resources/static/openapi/checks.yaml
-[plan]: https://github.com/StrGm-AI-Ltd/agentic-coding-evaluation/issues/753#issuecomment-8031373743
+[plan]: https://github.com/StrGm-AI-Ltd/agentic-coding-evaluation/issues/753#issuecomment-8314903104
