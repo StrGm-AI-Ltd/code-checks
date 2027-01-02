@@ -122,8 +122,12 @@ info:
 
 
     **Body limits.** A JSON body holds at most a configured size, 16 MiB by default. An upload holds at most a
-    configured size, 2 GiB by default. A larger body gets 413 with PAYLOAD_TOO_LARGE. The checks component refuses to
-    start when a body limit isn't positive.
+    configured size, 2 GiB by default. A JSON body over its limit gets 413 with PAYLOAD_TOO_LARGE. An upload gets it
+    only as uploadArchive says. A client that is still sending may see the connection reset instead, as for the refusals
+    that the headers decide.
+
+
+    A limit bounds one body. The checks component refuses to start when a body limit isn't positive.
 
 
     **The idle time.** The idle time is how long the checks component waits for the next byte of a request's body.
