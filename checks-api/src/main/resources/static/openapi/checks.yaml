@@ -228,23 +228,40 @@ paths:
         until each archive that the request declares has arrived. The final workspace is always one of them, and the
         check files and the golden results are others when the task has them. Each archive's upload must start by the
         score's archives_due_at: the configured time from the score's creation, 10 minutes by default. Each upload
-        must then arrive within the configured time for one request body, also 10 minutes by default. An archive
-        arrives only through an upload to this score. Each archive's digest comes with its declared size. The checks
-        component reserves those bytes when it creates the score, from the client's quota and from its store. It frees
-        them when the score's archives are deleted. It validates the request first. A size that no wait can make fit
-        gets ARCHIVE_TOO_LARGE. That's an archive's size over the upload's limit, or the score's archives together
-        over the client's whole byte quota or over the store's size. Only then does it reserve, so QUOTA_EXCEEDED and
-        STORE_FULL, which a later retry may pass, come last. A request repeated with the same idempotency key gets the
-        first response again. The 408 means REQUEST_TIMEOUT. The 409 means IDEMPOTENCY_KEY_IN_USE. The 422 means
-        IDEMPOTENCY_KEY_REUSED, SCORING_METHOD_UNKNOWN, HOST_NOT_ALLOWED, IMAGE_NOT_ALLOWED, LIMIT_TOO_HIGH or
-        ARCHIVE_TOO_LARGE. The 429 means RATE_LIMITED or QUOTA_EXCEEDED. The 503 means STORE_FULL. A client may
-        validate the request first, without creating anything, with validateScoreRequest. When a request breaks
-        several rules, the answer names one. The refusals that the request's line and headers decide come first,
-        UNSUPPORTED_VERSION among them. The order within that group isn't stated. Then comes a 413 for a body that
-        passes its limit while it's read. Then comes a 400 for a body that breaks the document's rules. The
-        idempotency answers come next. A retry with the same key and body gets its first response again, before any
-        other 422, QUOTA_EXCEEDED or STORE_FULL. Otherwise IDEMPOTENCY_KEY_IN_USE or IDEMPOTENCY_KEY_REUSED refuses
-        it. Then come the other 422s: the scoring method, then each check in the request's order, then the archives.
+        must then arrive within the configured time for one request body, also 10 minutes by default.
+
+
+        An archive arrives only through an upload to this score. Each archive's digest comes with its declared size.
+        The checks component reserves those bytes when it creates the score, from the client's quota and from its
+        store. It frees them when the score's archives are deleted.
+
+
+        It judges the request first. A size that no wait can make fit gets ARCHIVE_TOO_LARGE. That's an archive's size
+        over the upload's limit, or the score's archives together over the client's whole byte quota or over the
+        store's size. Only then does it reserve, so QUOTA_EXCEEDED and STORE_FULL, which a later retry may pass, come
+        last. A request repeated with the same idempotency key gets the first response again.
+
+
+        The 408 means REQUEST_TIMEOUT. The 409 means IDEMPOTENCY_KEY_IN_USE. The 422 means IDEMPOTENCY_KEY_REUSED,
+        SCORING_METHOD_UNKNOWN, HOST_NOT_ALLOWED, IMAGE_NOT_ALLOWED, LIMIT_TOO_HIGH or ARCHIVE_TOO_LARGE. The 429
+        means RATE_LIMITED or QUOTA_EXCEEDED. The 503 means STORE_FULL.
+
+
+        A client may validate the request first, without creating anything, with validateScoreRequest. When a request
+        breaks several rules, the answer names one.
+
+
+        The refusals that the request's line and headers decide come first, UNSUPPORTED_VERSION among them. The order
+        within that group isn't stated. Then comes a 413 for a body that passes its limit while it's read. Then comes
+        a 400 for a body that breaks the document's rules.
+
+
+        The idempotency answers come next. A retry with the same key and body gets its first response again, before
+        any other 422, QUOTA_EXCEEDED or STORE_FULL. Otherwise IDEMPOTENCY_KEY_IN_USE or IDEMPOTENCY_KEY_REUSED
+        refuses it.
+
+
+        Then come the other 422s: the scoring method, then each check in the request's order, then the archives.
         Within one check, the fields come in the schema's order.
       parameters:
         - $ref: '#/components/parameters/ChecksVersion'
