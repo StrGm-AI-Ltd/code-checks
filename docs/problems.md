@@ -173,7 +173,7 @@ that limit.
 ### rate-limited
 
 Code `RATE_LIMITED`. The caller is over one of its limits:
-- it sends requests too fast;
+- it sends more requests a second than its limit, 10 by default;
 - it has more waits for a score open at once than its cap, 16 by default;
 - it has more uploads open than its cap, 4 by default.
 

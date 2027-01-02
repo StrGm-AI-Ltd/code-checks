@@ -57,14 +57,15 @@ info:
     addresses.
 
 
-    **Running checks.** A score runs at most a configured number of checks at once. A client runs at most a configured
-    number of scores at once. A score that has its archives but no room waits PENDING, in the order that scores became
-    ready. Its wait counts from its `archives_received_at`. After a configured time without room from then, it fails
-    with NO_CAPACITY. While the sandbox API answers 503, or doesn't answer, a check waits for its sandbox, in the
-    order that checks asked. Its wait counts from its first refused or unanswered create. After a configured time from
-    then, the check is NOT_ATTEMPTED. The last answer gives the reason: NO_CAPACITY after a 503 with NO_CAPACITY, and
-    SANDBOX_FAILURE after RUNTIME_UNAVAILABLE or no answer. A check's wait ends when it gets its sandbox. A command's
-    time limit starts when its command starts.
+    **Running checks.** A score runs at most a configured number of checks at once, 4 by default. A client runs at most
+    a configured number of scores at once, 4 by default. The checks component refuses to start when either number isn't
+    positive. A score that has its archives but no room waits PENDING, in the order that scores became ready. Its wait
+    counts from its `archives_received_at`. After a configured time without room from then, it fails with NO_CAPACITY.
+    While the sandbox API answers 503, or doesn't answer, a check waits for its sandbox, in the order that checks asked.
+    Its wait counts from its first refused or unanswered create. After a configured time from then, the check is
+    NOT_ATTEMPTED. The last answer gives the reason: NO_CAPACITY after a 503 with NO_CAPACITY, and SANDBOX_FAILURE after
+    RUNTIME_UNAVAILABLE or no answer. A check's wait ends when it gets its sandbox. A command's time limit starts when
+    its command starts.
 
 
     **Sandboxes.** Each attempt to create a check's sandbox has an idempotency key, which the checks component records
@@ -119,6 +120,16 @@ info:
     the open one first. So it never writes more than its reserved bytes. A score's bytes are freed when its archives are
     deleted, and only after its open uploads end, not when its state changes. At startup, the checks component deletes
     the archives of every ended score that still has them.
+
+
+    **Request rates.** Each client may send a configured number of requests a second, 10 by default. Its limit is a
+    bucket that holds one second's requests and refills at that rate. A refused request doesn't count. Requests without
+    a working key share a configured rate, 1 a second by default. That shared rate covers only the operations that need
+    a key, so the document, the problems page and the health check stay outside it.
+
+
+    Both rates refuse a request before its body is read, with 429 and RATE_LIMITED. The checks component refuses to
+    start when a rate isn't positive.
 
 
     **Body limits.** A JSON body holds at most a configured size, 16 MiB by default. An upload holds at most a
@@ -1596,10 +1607,10 @@ components:
             max_body_bytes: 16777216
     TooManyRequests:
       description: >-
-        RATE_LIMITED: the caller sends requests too fast, or has too many waits or uploads open. A request
-        with a working key counts only against that key. Requests without a working key share one limit of
-        their own, so a key guesser can't use up a client's limit. It can still hold connections: the checks API
-        has no cap on them, and only its loopback address limits who connects.
+        RATE_LIMITED: the caller sends more requests a second than its limit, 10 by default, or has too many waits or
+        uploads open. A request with a working key counts only against that key. Requests without a working key share
+        one limit of their own, so a key guesser can't use up a client's limit. It can still hold connections: the
+        checks API has no cap on them, and only its loopback address limits who connects.
       headers:
         Retry-After:
           $ref: '#/components/headers/RetryAfter'
@@ -1612,13 +1623,12 @@ components:
               $ref: '#/components/examples/RateLimitedProblem'
     CreateTooManyRequests:
       description: >-
-        RATE_LIMITED: the caller sends requests too fast, or has too many waits or uploads open. A request
-        with a working key counts only against that key. Requests without a working key share one limit of
-        their own, so a key guesser can't use up a client's limit. It can still hold connections: the checks API
-        has no cap on them, and only its loopback address limits who connects.
-        QUOTA_EXCEEDED: a new score would pass one of the
-        client's two configured quotas, on unfinished scores or on bytes of declared archives. A later retry
-        may pass. Archives that the whole byte quota can't hold get ARCHIVE_TOO_LARGE instead
+        RATE_LIMITED: the caller sends more requests a second than its limit, 10 by default, or has too many waits or
+        uploads open. A request with a working key counts only against that key. Requests without a working key share
+        one limit of their own, so a key guesser can't use up a client's limit. It can still hold connections: the
+        checks API has no cap on them, and only its loopback address limits who connects. QUOTA_EXCEEDED: a new score
+        would pass one of the client's two configured quotas, on unfinished scores or on bytes of declared archives. A
+        later retry may pass. Archives that the whole byte quota can't hold get ARCHIVE_TOO_LARGE instead
       headers:
         Retry-After:
           $ref: '#/components/headers/RetryAfter'
