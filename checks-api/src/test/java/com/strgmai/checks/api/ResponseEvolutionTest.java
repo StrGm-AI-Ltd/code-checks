@@ -87,9 +87,9 @@ class ResponseEvolutionTest {
     private static final String HELD_OUT_FAILURE_MESSAGE =
             "The ledger's balances are wrong after some transfers";
 
-    private static final String POINTS_FRACTION = "points-fraction";
+    private static final String POINTS_FRACTION_NAME = "strgm-ai/points-fraction";
 
-    private static final String FAILURE_CATEGORY = "failure_category";
+    private static final String FAILURE_CATEGORY_PROPERTY = "failure_category";
 
     private static final String CATEGORY_FROM_A_LATER_VERSION = "CATEGORY_FROM_A_LATER_VERSION";
 
@@ -112,11 +112,7 @@ class ResponseEvolutionTest {
         assertThat(score.getState()).isEqualTo(COMPUTED);
         assertThat(score.getFailureReason()).isNull();
         assertThat(score.getTotalPercent()).isEqualTo(40.0);
-        final var heldOutOutcome = score.getCheckOutcomes()
-                .stream()
-                .filter(outcome -> outcome.getCheckId().equals(HELD_OUT_CHECK_ID))
-                .findFirst()
-                .orElseThrow();
+        final var heldOutOutcome = outcomeFor(score, HELD_OUT_CHECK_ID);
         assertThat(heldOutOutcome.getVerdict()).isEqualTo(NOT_ATTEMPTED);
         assertThat(heldOutOutcome.getNotAttemptedReason())
                 .isEqualTo(NotAttemptedReason.UNKNOWN_DEFAULT_OPEN_API);
@@ -132,7 +128,8 @@ class ResponseEvolutionTest {
             throws IOException {
         final var scoreJson = documentExample("ComputedScore");
         final var unitTestsOutcomeJson = outcomeJsonFor(scoreJson, UNIT_TESTS_CHECK_ID);
-        unitTestsOutcomeJson.put(FAILURE_CATEGORY, CATEGORY_FROM_A_LATER_VERSION);
+        unitTestsOutcomeJson.put("verdict", "FAILED");
+        unitTestsOutcomeJson.put(FAILURE_CATEGORY_PROPERTY, CATEGORY_FROM_A_LATER_VERSION);
         final var converter = new JacksonJsonHttpMessageConverter();
         final var inputMessage = jsonMessage(scoreJson.toString());
 
@@ -149,6 +146,7 @@ class ResponseEvolutionTest {
     @Test
     void springsConverterReadsTheScoringMethodsWithWhatALaterVersionAdds() throws IOException {
         final var scoringMethodsJson = documentExample("ScoringMethodListWithOne");
+        scoringMethodsJson.put(ADDED_PROPERTY, "any value");
         final var scoringMethodJson = (ObjectNode) scoringMethodsJson.get("scoring_methods").get(0);
         scoringMethodJson.put(ADDED_PROPERTY, "any value");
         final var converter = new JacksonJsonHttpMessageConverter();
@@ -162,7 +160,7 @@ class ResponseEvolutionTest {
         assertThat(scoringMethods.getScoringMethods())
                 .singleElement()
                 .extracting(ScoringMethod::getName, ScoringMethod::getVersion)
-                .containsExactly(POINTS_FRACTION, POINTS_FRACTION_VERSION);
+                .containsExactly(POINTS_FRACTION_NAME, POINTS_FRACTION_VERSION);
     }
 
     @Test
