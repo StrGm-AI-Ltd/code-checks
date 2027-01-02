@@ -77,8 +77,9 @@ info:
     The checks component removes a check's sandbox once its outcome is recorded. It tries again, backing
     off up to a configured cap, until the removal succeeds or the sandbox API answers SANDBOX_NOT_FOUND. On a
     configured schedule, it also removes each sandbox of its own that no unfinished check holds. Such a sandbox must
-    also have been created before the oldest create that still waits for its answer. That sweep needs one checks
-    component per service key.
+    also have been created before the oldest create that still waits for its answer. A create still waits until its
+    check records the sandbox as held. The sweep lists the sandboxes before it reads which ones are held or waiting.
+    So it never removes a sandbox whose create has answered. That sweep needs one checks component per service key.
 
 
     **Resending an archive.** The checks component sends archives to a check's sandbox: the final workspace, and the
