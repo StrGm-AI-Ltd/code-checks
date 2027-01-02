@@ -138,7 +138,12 @@ info:
     that the headers decide.
 
 
-    A limit bounds one body. The checks component refuses to start when a body limit isn't positive.
+    Each client has at most a configured number of JSON bodies arriving at once, 4 by default. Another JSON body from
+    that client gets 429 with RATE_LIMITED, before its body is read. So the request rate bounds how many bodies a client
+    starts each second, and this cap bounds how many are open.
+
+
+    A limit bounds one body. The checks component refuses to start when a body limit or this cap isn't positive.
 
 
     **The idle time.** The idle time is how long the checks component waits for the next byte of a request's body.
@@ -1636,11 +1641,11 @@ components:
             max_body_bytes: 16777216
     TooManyRequests:
       description: >-
-        RATE_LIMITED: the caller sends more requests a second than its limit, 10 by default, or has too many waits or
-        uploads open. A request with a working key counts against its client, whichever of the client's keys it uses.
-        Requests without a working key share one limit of their own, so a key guesser can't use up a client's limit.
-        It can still hold connections: the checks API has no cap on them, and only its loopback address limits who
-        connects.
+        RATE_LIMITED: the caller sends more requests a second than its limit, 10 by default, or has too many waits,
+        uploads or JSON bodies open. A request with a working key counts against its client, whichever of the client's
+        keys it uses. Requests without a working key share one limit of their own, so a key guesser can't use up a
+        client's limit. It can still hold connections: the checks API has no cap on them, and only its loopback
+        address limits who connects.
       headers:
         Retry-After:
           $ref: '#/components/headers/RetryAfter'
@@ -1653,13 +1658,13 @@ components:
               $ref: '#/components/examples/RateLimitedProblem'
     CreateTooManyRequests:
       description: >-
-        RATE_LIMITED: the caller sends more requests a second than its limit, 10 by default, or has too many waits or
-        uploads open. A request with a working key counts against its client, whichever of the client's keys it uses.
-        Requests without a working key share one limit of their own, so a key guesser can't use up a client's limit.
-        It can still hold connections: the checks API has no cap on them, and only its loopback address limits who
-        connects. QUOTA_EXCEEDED: a new score would pass one of the client's two configured quotas, on unfinished
-        scores or on bytes of declared archives. A later retry may pass. Archives that the whole byte quota can't hold
-        get ARCHIVE_TOO_LARGE instead
+        RATE_LIMITED: the caller sends more requests a second than its limit, 10 by default, or has too many waits,
+        uploads or JSON bodies open. A request with a working key counts against its client, whichever of the client's
+        keys it uses. Requests without a working key share one limit of their own, so a key guesser can't use up a
+        client's limit. It can still hold connections: the checks API has no cap on them, and only its loopback
+        address limits who connects. QUOTA_EXCEEDED: a new score would pass one of the client's two configured quotas,
+        on unfinished scores or on bytes of declared archives. A later retry may pass. Archives that the whole byte
+        quota can't hold get ARCHIVE_TOO_LARGE instead
       headers:
         Retry-After:
           $ref: '#/components/headers/RetryAfter'

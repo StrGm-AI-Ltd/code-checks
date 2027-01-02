@@ -175,7 +175,8 @@ that limit.
 Code `RATE_LIMITED`. The caller is over one of its limits:
 - it sends more requests a second than its limit, 10 by default;
 - it has more waits for a score open at once than its cap, 16 by default;
-- it has more uploads open than its cap, 4 by default.
+- it has more uploads open than its cap, 4 by default;
+- it has more JSON bodies arriving at once than its cap, 4 by default.
 
 A request with a working key counts against its client, whichever of the client's keys it uses. Requests without a
 working key share one limit of their own, so a key guesser can't use up a client's limit. It can still hold connections:
