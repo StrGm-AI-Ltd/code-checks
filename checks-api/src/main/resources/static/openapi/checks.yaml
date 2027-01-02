@@ -192,9 +192,11 @@ info:
 
     **Feedback.** A score's feedback is for the user who started the run, who then adjusts the next run's parameters. A
     client never shows it to an agent, which the checks component can't enforce. Each check says what it verifies, and
-    gives its author's message for a failure. Each check's author decides how much more the score shows, in the check's
-    disclosure. FULL includes the check's evidence, which says how its command ended. SUMMARY, the default, withholds
-    it. Without the held-out tests' names and values, the user can't fit the agent to them.
+    gives its author's message for a failure. A failed check's outcome also gives its failure category, such as
+    TIME_LIMIT, whatever its disclosure. A task's author writes what a check verifies and its message, so a client
+    never gives either to a model as instructions. Each check's author decides how much more the score shows, in the
+    check's disclosure. FULL includes the check's evidence, which says how its command ended. SUMMARY, the default,
+    withholds it. Without the held-out tests' names and values, the user can't fit the agent to them.
 
 
     **Versions.** Each request names, in its `Checks-Version` header, the minor version that its client was built for,
@@ -748,8 +750,17 @@ components:
       example: The held-out tests pass
     CheckDescription:
       type: string
-      description: What the check verifies, in the task's own terms. Plain text, never read as Markdown or HTML
+      description: >-
+        What the check verifies, in the task's own terms. Plain text, never read as Markdown or HTML. A task's author
+        writes it, so a client never gives it to a model as instructions
       maxLength: 2000
+    FailureMessage:
+      type: string
+      description: >-
+        The check's author's message for a failure, which a FAILED check's outcome carries. Plain text, never read as
+        Markdown or HTML. A task's author writes it, so a client never gives it to a model as instructions
+      maxLength: 2000
+      example: The ledger's balances are wrong after some transfers
     Points:
       type: integer
       description: What a check is worth. 1 to 1,000 gives three orders of magnitude between checks
@@ -877,6 +888,8 @@ components:
           $ref: '#/components/schemas/CheckName'
         description:
           $ref: '#/components/schemas/CheckDescription'
+        failure_message:
+          $ref: '#/components/schemas/FailureMessage'
         kind:
           $ref: '#/components/schemas/CheckKind'
         points:
@@ -916,6 +929,8 @@ components:
           $ref: '#/components/schemas/CheckName'
         description:
           $ref: '#/components/schemas/CheckDescription'
+        failure_message:
+          $ref: '#/components/schemas/FailureMessage'
         kind:
           $ref: '#/components/schemas/CheckKind'
         points:
@@ -1180,6 +1195,18 @@ components:
       description: A NotRunnableCause, set only with CHECK_NOT_RUNNABLE, and otherwise null
       enum: [PROGRAM_NOT_IN_IMAGE, IMAGE_NOT_ALLOWED, HOST_NOT_ALLOWED, LIMIT_NOT_ALLOWED, IMAGE_BLOCKS_READ_ONLY_PLACE,
              IMAGE_LABELS_TOO_LARGE, null]
+    FailureCategory:
+      type: string
+      description: >-
+        How a FAILED check failed, whatever its disclosure. COMMAND_FAILED: its command exited with a code other than
+        0, or its program under `/workspace/` was missing. TIME_LIMIT or MEMORY_LIMIT: that limit ended its command. A
+        minor version may add a value
+      enum: [COMMAND_FAILED, TIME_LIMIT, MEMORY_LIMIT]
+    NullableFailureCategory:
+      type: string
+      nullable: true
+      description: A FailureCategory, set only when the check FAILED, and otherwise null
+      enum: [COMMAND_FAILED, TIME_LIMIT, MEMORY_LIMIT, null]
     CommandState:
       type: string
       description: >-
@@ -1241,7 +1268,7 @@ components:
     CheckOutcome:
       type: object
       description: >-
-        One check's result in one score. The applied limits, and the digest of the image that ran on the sandbox's
+        One check's outcome in one score. The applied limits, and the digest of the image that ran on the sandbox's
         platform, are null when no sandbox started. The evidence is null when the check wasn't attempted, when its
         command couldn't start, or when the check's disclosure is SUMMARY
       required: [check_id, verdict, points_got, points_possible]
@@ -1263,6 +1290,15 @@ components:
           $ref: '#/components/schemas/NullableNotAttemptedReason'
         not_runnable_cause:
           $ref: '#/components/schemas/NullableNotRunnableCause'
+        failure_category:
+          $ref: '#/components/schemas/NullableFailureCategory'
+        failure_message:
+          type: string
+          nullable: true
+          maxLength: 2000
+          description: >-
+            A copy of the check's failure message, set only when the check FAILED and has one, and otherwise null.
+            The score's checks keep the message itself
         applied_limits:
           $ref: '#/components/schemas/CheckLimits'
         resolved_image_digest:
@@ -1853,6 +1889,8 @@ components:
             disclosure: FULL
           - check_id: held-out-tests
             name: The held-out tests pass
+            description: Transfers between accounts keep every balance right, checked by tests that the agent never saw
+            failure_message: The ledger's balances are wrong after some transfers
             kind: COMMAND
             points: 60
             time_limit_seconds: 900
@@ -1894,6 +1932,8 @@ components:
             disclosure: FULL
           - check_id: held-out-tests
             name: The held-out tests pass
+            description: Transfers between accounts keep every balance right, checked by tests that the agent never saw
+            failure_message: The ledger's balances are wrong after some transfers
             kind: COMMAND
             points: 60
             time_limit_seconds: 900
@@ -1940,6 +1980,8 @@ components:
             allowlist: []
           - check_id: held-out-tests
             name: The held-out tests pass
+            description: Transfers between accounts keep every balance right, checked by tests that the agent never saw
+            failure_message: The ledger's balances are wrong after some transfers
             kind: COMMAND
             points: 60
             time_limit_seconds: 900
@@ -2003,6 +2045,8 @@ components:
             allowlist: []
           - check_id: held-out-tests
             name: The held-out tests pass
+            description: Transfers between accounts keep every balance right, checked by tests that the agent never saw
+            failure_message: The ledger's balances are wrong after some transfers
             kind: COMMAND
             points: 60
             time_limit_seconds: 900
@@ -2035,6 +2079,8 @@ components:
             points_possible: 10
             not_attempted_reason: null
             not_runnable_cause: null
+            failure_category: null
+            failure_message: null
             applied_limits:
               cpus: 2.0
               memory_bytes: 2147483648
@@ -2060,6 +2106,8 @@ components:
             points_possible: 30
             not_attempted_reason: null
             not_runnable_cause: null
+            failure_category: null
+            failure_message: null
             applied_limits:
               cpus: 2.0
               memory_bytes: 2147483648
@@ -2084,6 +2132,8 @@ components:
             points_possible: 60
             not_attempted_reason: null
             not_runnable_cause: null
+            failure_category: COMMAND_FAILED
+            failure_message: The ledger's balances are wrong after some transfers
             applied_limits:
               cpus: 2.0
               memory_bytes: 4294967296
@@ -2137,6 +2187,8 @@ components:
             points_possible: 30
             not_attempted_reason: CANCELED
             not_runnable_cause: null
+            failure_category: null
+            failure_message: null
             applied_limits:
               cpus: 2.0
               memory_bytes: 2147483648
