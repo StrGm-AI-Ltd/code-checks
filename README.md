@@ -10,7 +10,7 @@ The checks' contract is an OpenAPI document, [`checks.yaml`][contract], at versi
 client asks for a score of a final workspace against a task's checks, with one scoring method. It uploads the final
 workspace, and the check files and golden results when the task has them. Then it waits for the score. Before an agent's
 run, a client may validate a score's request without creating the score. Each check runs in a new sandbox, through the
-sandbox API 1.2, with the check files read-only. Each client has a client key of its own, and sees only its own scores.
+sandbox API 1.3, with the check files read-only. Each client has a client key of its own, and sees only its own scores.
 [`docs/problems.md`](docs/problems.md) explains each error.
 
 A client key is `cck_` and 43 base64url characters. The checks component's configuration holds only each key's SHA-256
@@ -25,10 +25,7 @@ Give the key to the client, and put the hash, 64 lowercase hex digits, in the ch
 client a byte quota and a quota of unfinished scores too, or the checks component refuses to start. A client holds at
 most two keys, so that it can rotate them. The configuration's own key comes with the checks component itself.
 
-Three parts come after the review's fix pull requests, as [the plan][plan] splits them:
-- the scoring methods' list;
-- COMPARE checks;
-- the rest of the feedback for the user who started the run: each check's failure message and its failure category.
+COMPARE checks come in the next pull requests, as [the plan][plan] splits them.
 
 `./gradlew build` validates the document, and generates and compiles the Spring server and client interfaces from it.
 It also runs the tests, and JaCoCo's coverage gate: 90% of lines and 80% of branches. Generated code doesn't count, so
@@ -63,4 +60,4 @@ under the Apache License 2.0, and each dependency is under its own license.
 
 [design]: https://github.com/StrGm-AI-Ltd/agentic-coding-evaluation/wiki/ACE-v2-Domain-Model
 [contract]: checks-api/src/main/resources/static/openapi/checks.yaml
-[plan]: https://github.com/StrGm-AI-Ltd/agentic-coding-evaluation/issues/753#issuecomment-8031373743
+[plan]: https://github.com/StrGm-AI-Ltd/agentic-coding-evaluation/issues/753#issuecomment-8314903104

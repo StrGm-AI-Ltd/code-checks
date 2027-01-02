@@ -12,10 +12,10 @@ info:
 
     **An example.** An agent finishes a Java task. ACE asks for a score of the agent's final workspace, with three
     checks. They are "it builds" (10 points), "the unit tests pass" (30) and "the held-out tests pass" (60). The
-    held-out tests are check files: files that the agent never saw during its run. The build and the unit tests pass,
-    and two held-out tests fail. So, with the points-fraction scoring method, the score's total is 40%. For the failed
-    check, the score says what it verifies, and gives its author's message for a failure. The tests' names and values
-    stay out, because the author chose SUMMARY for that check.
+    held-out tests are check files: files that the agent never saw during its run. The build and the unit tests
+    pass, and two held-out tests fail. So, with the strgm-ai/points-fraction scoring method, the score's total is
+    40%. For the failed check, the score says what it verifies, and gives its author's message for a failure. The
+    tests' names and values stay out, because the author chose SUMMARY for that check.
 
 
     **Clients and keys.** Each client, such as ACE's core or a coding factory, has a client key of its own. Every
@@ -35,7 +35,7 @@ info:
     anything changes.
 
 
-    **Isolation.** Each check runs in a new sandbox, through the sandbox API 1.2, with the checks component's own
+    **Isolation.** Each check runs in a new sandbox, through the sandbox API 1.3, with the checks component's own
     service key for that API. The checks component puts none of its keys in a check's sandbox. A client puts no
     credential in a check's command, check files or final workspace, because anything there can come back in the
     output. A check's sandbox starts from the check's image, pinned by its digest: the SHA-256 hash that names the
@@ -77,8 +77,11 @@ info:
     The checks component removes a check's sandbox once its outcome is recorded. It tries again, backing
     off up to a configured cap, until the removal succeeds or the sandbox API answers SANDBOX_NOT_FOUND. On a
     configured schedule, it also removes each sandbox of its own that no unfinished check holds. Such a sandbox must
-    also have been created before the oldest create that still waits for its answer. That sweep needs one checks
-    component per service key.
+    also have been created before the first call of the oldest create that still waits. A create waits until its
+    check records its sandbox as held, which ends the wait in the same write. It also stops waiting when its answer
+    holds no sandbox, or when its check ends without one. The sweep lists the sandboxes first, then reads the waiting
+    creates, and then the held sandboxes. So it never removes a sandbox whose create has answered. That sweep needs
+    one checks component per service key.
 
 
     **Resending an archive.** The checks component sends archives to a check's sandbox: the final workspace, and the
@@ -106,9 +109,11 @@ info:
     `gradle`, is looked up in `PATH`. A missing program under `/workspace/`, such as `./gradlew`, is the final
     workspace's fault, so its check is FAILED. Any other missing program gives CHECK_NOT_RUNNABLE, with the cause
     PROGRAM_NOT_IN_IMAGE. Without a working directory, the sandbox API's COMMAND_CANNOT_START means that the program
-    is missing. A score's scoring method is pinned by its digest when the score is created. A score's archives are
-    deleted when the score ends. Only their digests and declared sizes stay, with what a FULL check's evidence quotes
-    from them.
+    is missing. A sandbox that the sandbox API fails for its image's labels, or because its image blocks a read-only
+    place, also gives CHECK_NOT_RUNNABLE. The cause is then IMAGE_LABELS_TOO_LARGE or IMAGE_BLOCKS_READ_ONLY_PLACE,
+    which the check's author fixes. A score's scoring method is pinned by its digest when the score is created. A
+    score's archives are deleted when the score ends. Only their digests and declared sizes stay, with what a FULL
+    check's evidence quotes from them.
 
 
     **The store for archives.** The store's size is configured, 100 GiB by default, on a volume that only the checks
@@ -181,17 +186,23 @@ info:
     **What isolation stops, and what it doesn't.** No agent holds a client key. So during its run, an agent never
     reaches the checks component or the check files. During a check, the workspace's code runs next to the check
     files, which are read-only. That code can read them and print them into its output. It can send them to a host
-    on its check's allowlist, and it can set its own exit code. It can't change them, and it never sees a golden
-    result. The checks component runs a comparison in a second sandbox, without the workspace's code. The
-    comparison's command must treat the result as data, which the checks component can't enforce. So a client never
-    shows a check's output to an agent.
+    on its check's allowlist, and it can set its own exit code. It can also choose its failure category, by reaching
+    its time or memory limit. It can't change the check files, and it never sees a golden result. The checks
+    component runs a COMPARE check's comparator in a second sandbox, without the workspace's code. The comparator
+    must treat the result as data, which the checks component can't enforce. So a client never shows a check's
+    output to an agent.
 
 
-    **Feedback.** A score's feedback is for the user who started the run, who then adjusts the next run's parameters. A
-    client never shows it to an agent, which the checks component can't enforce. Each check says what it verifies, and
-    gives its author's message for a failure. Each check's author decides how much more the score shows, in the check's
-    disclosure. FULL includes the check's evidence, which says how its command ended. SUMMARY, the default, withholds
-    it. Without the held-out tests' names and values, the user can't fit the agent to them.
+    **Feedback.** A score's feedback is for the user who started the run, who then adjusts the next run's
+    parameters. A client never shows it to an agent, which the checks component can't enforce. Each check says what
+    it verifies, and gives its author's message for a failure. A failed check's outcome also gives its failure
+    category, such as TIME_LIMIT, whatever its disclosure. The check's author writes its name, what it verifies and
+    its message, so a client never gives them to a model as instructions. A model that reads them as data can still
+    follow them, so the client's own controls decide what that model may do. Each check's author decides how much
+    more the score shows, in the check's disclosure. FULL includes the check's evidence, which says how its command
+    ended. SUMMARY, the default, withholds it. So SUMMARY keeps the held-out tests' names and values out of the
+    score. The workspace's code can still pass a few bits for each check through its verdict and its failure
+    category.
 
 
     **Versions.** Each request names, in its `Checks-Version` header, the minor version that its client was built for,
@@ -595,6 +606,42 @@ paths:
           $ref: '#/components/responses/RequestHeadersTooLarge'
         '500':
           $ref: '#/components/responses/InternalError'
+  /scoring-methods:
+    get:
+      tags: [Scoring methods]
+      operationId: listScoringMethods
+      summary: The scoring methods that the checks component has installed
+      description: >-
+        Each installed scoring method, by its name and version, with its plugin's digest and a description of how its
+        score adds up. Each name and version appears once, because the checks component refuses to start when two
+        installed plugins share both. A score names a method by its name and version, and pins that digest when it's
+        created. The checks component comes with one, `strgm-ai/points-fraction` 1.0.0. The list is an object, so
+        paging can come in a minor version. The 400 means INVALID_REQUEST or UNSUPPORTED_VERSION. The 429 means
+        RATE_LIMITED.
+      parameters:
+        - $ref: '#/components/parameters/ChecksVersion'
+      responses:
+        '200':
+          description: The installed scoring methods
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScoringMethodList'
+              examples:
+                pointsFraction:
+                  $ref: '#/components/examples/ScoringMethodListWithOne'
+        '400':
+          $ref: '#/components/responses/ScoringMethodsBadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '431':
+          $ref: '#/components/responses/RequestHeadersTooLarge'
+        '500':
+          $ref: '#/components/responses/InternalError'
 components:
   securitySchemes:
     clientKey:
@@ -740,13 +787,34 @@ components:
       example: held-out-tests
     CheckName:
       type: string
+      description: >-
+        The check's name. Plain text, never read as Markdown or HTML. The check's author writes it, so a client never
+        gives it to a model as instructions
       minLength: 1
       maxLength: 200
       example: The held-out tests pass
     CheckDescription:
       type: string
-      description: What the check verifies, in the task's own terms. Plain text, never read as Markdown or HTML
+      description: >-
+        What the check verifies, in the task's own terms. Plain text, never read as Markdown or HTML. The check's
+        author writes it, so a client never gives it to a model as instructions
       maxLength: 2000
+    FailureMessage:
+      type: string
+      description: >-
+        The check's author's message for a failure, which a FAILED check's outcome carries. Plain text, never read as
+        Markdown or HTML. The check's author writes it, so a client never gives it to a model as instructions
+      maxLength: 2000
+      example: The ledger's balances are wrong after some transfers
+    NullableFailureMessage:
+      type: string
+      nullable: true
+      description: >-
+        A copy of the check's failure message, set only when the check FAILED and has one, and otherwise null. The
+        score's checks keep the message itself. Plain text, never read as Markdown or HTML. The check's author writes
+        it, so a client never gives it to a model as instructions
+      maxLength: 2000
+      example: The ledger's balances are wrong after some transfers
     Points:
       type: integer
       description: What a check is worth. 1 to 1,000 gives three orders of magnitude between checks
@@ -772,7 +840,7 @@ components:
       items:
         type: string
         maxLength: 131072
-      example: [gradle, test, --offline, -PheldOutTests=/read-only]
+      example: [sh, /read-only/run-held-out.sh]
     Host:
       type: string
       description: A DNS name with no wildcard, or one IP address. 253 characters is a DNS name's longest form
@@ -787,8 +855,11 @@ components:
       example: 443
     ScoringMethodName:
       type: string
-      pattern: '^[a-z][a-z0-9-]{0,62}$'
-      example: points-fraction
+      description: >-
+        A scoring plugin's name. It starts with its publisher, so two publishers can't use the same name (D91)
+      pattern: '^[a-z][a-z0-9-]{0,62}[/][a-z][a-z0-9-]{0,62}$'
+      maxLength: 127
+      example: strgm-ai/points-fraction
     ScoringMethodVersion:
       type: string
       pattern: '^[0-9]+[.][0-9]+[.][0-9]+$'
@@ -874,6 +945,8 @@ components:
           $ref: '#/components/schemas/CheckName'
         description:
           $ref: '#/components/schemas/CheckDescription'
+        failure_message:
+          $ref: '#/components/schemas/FailureMessage'
         kind:
           $ref: '#/components/schemas/CheckKind'
         points:
@@ -913,6 +986,8 @@ components:
           $ref: '#/components/schemas/CheckName'
         description:
           $ref: '#/components/schemas/CheckDescription'
+        failure_message:
+          $ref: '#/components/schemas/FailureMessage'
         kind:
           $ref: '#/components/schemas/CheckKind'
         points:
@@ -942,7 +1017,8 @@ components:
         chooses FULL with that in mind. A check that asks for the check files can't be FULL, because a test runner
         prints each failed test's name and expected values. A request that makes such a check FULL gets
         INVALID_REQUEST, which names the check's disclosure. SUMMARY doesn't stop the check's own code from sending
-        what it reads to a host on its allowlist
+        what it reads to a host on its allowlist. Nor does it stop that code from choosing its verdict and its failure
+        category
       default: SUMMARY
       enum: [FULL, SUMMARY]
     AllowRuleRequest:
@@ -991,6 +1067,33 @@ components:
           $ref: '#/components/schemas/ScoringMethodVersion'
         content_digest:
           $ref: '#/components/schemas/Sha256Digest'
+    ScoringMethod:
+      type: object
+      description: An installed scoring method. A response's schema, so it may gain properties in a minor version
+      required: [name, version, content_digest, description]
+      properties:
+        name:
+          $ref: '#/components/schemas/ScoringMethodName'
+        version:
+          $ref: '#/components/schemas/ScoringMethodVersion'
+        content_digest:
+          $ref: '#/components/schemas/Sha256Digest'
+        description:
+          $ref: '#/components/schemas/ScoringMethodDescription'
+    ScoringMethodDescription:
+      type: string
+      description: >-
+        How a scoring method's score adds up. Plain text, never read as Markdown or HTML. The plugin's author writes
+        it, so a client never gives it to a model as instructions
+      maxLength: 2000
+    ScoringMethodList:
+      type: object
+      required: [scoring_methods]
+      properties:
+        scoring_methods:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScoringMethod'
     ArchiveSizeBytes:
       type: integer
       format: int64
@@ -1166,20 +1269,37 @@ components:
         isn't in its image, which the check's author fixes. IMAGE_NOT_ALLOWED: the registries' ceiling no longer
         allows its image. HOST_NOT_ALLOWED: the hosts' ceiling no longer allows a host of its allowlist.
         LIMIT_NOT_ALLOWED: one of its limits is above the operator's maximum, or the sandbox API refused it as too
-        high. The operator fixes the last three
-      enum: [PROGRAM_NOT_IN_IMAGE, IMAGE_NOT_ALLOWED, HOST_NOT_ALLOWED, LIMIT_NOT_ALLOWED]
+        high. The operator fixes those three. IMAGE_BLOCKS_READ_ONLY_PLACE: its image holds a link or a file at a
+        read-only place's path, such as `/read-only`. IMAGE_LABELS_TOO_LARGE: its image's labels go over the sandbox
+        API's limits. The check's author fixes those two, which the sandbox API calls the image's fault
+      enum: [PROGRAM_NOT_IN_IMAGE, IMAGE_NOT_ALLOWED, HOST_NOT_ALLOWED, LIMIT_NOT_ALLOWED, IMAGE_BLOCKS_READ_ONLY_PLACE,
+             IMAGE_LABELS_TOO_LARGE]
     NullableNotRunnableCause:
       type: string
       nullable: true
       description: A NotRunnableCause, set only with CHECK_NOT_RUNNABLE, and otherwise null
-      enum: [PROGRAM_NOT_IN_IMAGE, IMAGE_NOT_ALLOWED, HOST_NOT_ALLOWED, LIMIT_NOT_ALLOWED, null]
+      enum: [PROGRAM_NOT_IN_IMAGE, IMAGE_NOT_ALLOWED, HOST_NOT_ALLOWED, LIMIT_NOT_ALLOWED, IMAGE_BLOCKS_READ_ONLY_PLACE,
+             IMAGE_LABELS_TOO_LARGE, null]
+    FailureCategory:
+      type: string
+      description: >-
+        How a FAILED check failed, whatever its disclosure. COMMAND_FAILED: its command exited with a code other than
+        0, or its program under `/workspace/` was missing. TIME_LIMIT or MEMORY_LIMIT: that limit ended its command. A
+        minor version may add a value
+      enum: [COMMAND_FAILED, TIME_LIMIT, MEMORY_LIMIT]
+    NullableFailureCategory:
+      type: string
+      nullable: true
+      description: A FailureCategory, set when, and only when, the check FAILED, and otherwise null
+      enum: [COMMAND_FAILED, TIME_LIMIT, MEMORY_LIMIT, null]
     CommandState:
       type: string
       description: >-
         How the check's command ended. EXITED, with its exit code. TIME_LIMIT and MEMORY_LIMIT when that limit ended
         it, and then the check FAILED. The sandbox API's other ends make the check NOT_ATTEMPTED: KILLED by a cancel
         gives CANCELED, and SANDBOX_STOPPED or LOST gives SANDBOX_FAILURE. So does a sandbox that couldn't start with
-        its controls, or with its image's labels. A program that doesn't exist (COMMAND_CANNOT_START) follows the rule
+        its controls. One that failed for its image's labels, or because its image blocks a read-only place, gives
+        CHECK_NOT_RUNNABLE. A program that doesn't exist (COMMAND_CANNOT_START) follows the rule
         in the introduction's Outcomes: FAILED under `/workspace/`, and otherwise CHECK_NOT_RUNNABLE
       enum: [EXITED, TIME_LIMIT, MEMORY_LIMIT]
     CheckEvidence:
@@ -1233,7 +1353,7 @@ components:
     CheckOutcome:
       type: object
       description: >-
-        One check's result in one score. The applied limits, and the digest of the image that ran on the sandbox's
+        One check's outcome in one score. The applied limits, and the digest of the image that ran on the sandbox's
         platform, are null when no sandbox started. The evidence is null when the check wasn't attempted, when its
         command couldn't start, or when the check's disclosure is SUMMARY
       required: [check_id, verdict, points_got, points_possible]
@@ -1255,6 +1375,10 @@ components:
           $ref: '#/components/schemas/NullableNotAttemptedReason'
         not_runnable_cause:
           $ref: '#/components/schemas/NullableNotRunnableCause'
+        failure_category:
+          $ref: '#/components/schemas/NullableFailureCategory'
+        failure_message:
+          $ref: '#/components/schemas/NullableFailureMessage'
         applied_limits:
           $ref: '#/components/schemas/CheckLimits'
         resolved_image_digest:
@@ -1494,6 +1618,19 @@ components:
           examples:
             missingCorrelationId:
               $ref: '#/components/examples/MissingCorrelationIdProblem'
+            unsupportedVersion:
+              $ref: '#/components/examples/UnsupportedVersionProblem'
+    ScoringMethodsBadRequest:
+      description: >-
+        The request isn't valid. INVALID_REQUEST: the Checks-Version header is missing or malformed.
+        UNSUPPORTED_VERSION: the checks component doesn't support the version that the header names.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            missingChecksVersion:
+              $ref: '#/components/examples/MissingChecksVersionProblem'
             unsupportedVersion:
               $ref: '#/components/examples/UnsupportedVersionProblem'
     Unauthorized:
@@ -1824,7 +1961,7 @@ components:
       value:
         correlation_id: run-01a29e11-f3c0-7d2a-8b1e-5c4d3a2b1f00
         scoring_method:
-          name: points-fraction
+          name: strgm-ai/points-fraction
           version: 1.0.0
         checks:
           - check_id: builds
@@ -1845,11 +1982,13 @@ components:
             disclosure: FULL
           - check_id: held-out-tests
             name: The held-out tests pass
+            description: Transfers between accounts keep every balance right, by the held-out tests
+            failure_message: The ledger's balances are wrong after some transfers
             kind: COMMAND
             points: 60
             time_limit_seconds: 900
             image: ghcr.io/strgm-ai/jdk21@sha256:5f0c2c4d8a1e9b7f3d6a0e2c4b8d1f7a9e3c5b0d2f4a6c8e1b3d5f7a9c0e2b4d
-            argv: [gradle, test, --offline, -PheldOutTests=/read-only]
+            argv: [sh, /read-only/run-held-out.sh]
             check_files: true
             disclosure: SUMMARY
             limits:
@@ -1865,7 +2004,7 @@ components:
       summary: The introduction's example, validated before the run, so with no final workspace
       value:
         scoring_method:
-          name: points-fraction
+          name: strgm-ai/points-fraction
           version: 1.0.0
         checks:
           - check_id: builds
@@ -1886,11 +2025,13 @@ components:
             disclosure: FULL
           - check_id: held-out-tests
             name: The held-out tests pass
+            description: Transfers between accounts keep every balance right, by the held-out tests
+            failure_message: The ledger's balances are wrong after some transfers
             kind: COMMAND
             points: 60
             time_limit_seconds: 900
             image: ghcr.io/strgm-ai/jdk21@sha256:5f0c2c4d8a1e9b7f3d6a0e2c4b8d1f7a9e3c5b0d2f4a6c8e1b3d5f7a9c0e2b4d
-            argv: [gradle, test, --offline, -PheldOutTests=/read-only]
+            argv: [sh, /read-only/run-held-out.sh]
             check_files: true
             disclosure: SUMMARY
             limits:
@@ -1932,11 +2073,13 @@ components:
             allowlist: []
           - check_id: held-out-tests
             name: The held-out tests pass
+            description: Transfers between accounts keep every balance right, by the held-out tests
+            failure_message: The ledger's balances are wrong after some transfers
             kind: COMMAND
             points: 60
             time_limit_seconds: 900
             image: ghcr.io/strgm-ai/jdk21@sha256:5f0c2c4d8a1e9b7f3d6a0e2c4b8d1f7a9e3c5b0d2f4a6c8e1b3d5f7a9c0e2b4d
-            argv: [gradle, test, --offline, -PheldOutTests=/read-only]
+            argv: [sh, /read-only/run-held-out.sh]
             check_files: true
             disclosure: SUMMARY
             allowlist: []
@@ -1951,7 +2094,7 @@ components:
             size_bytes: 12288
           golden_results: null
         scoring_method:
-          name: points-fraction
+          name: strgm-ai/points-fraction
           version: 1.0.0
           content_digest: sha256:2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d0f2a4c6e8b1d3f
         archives_due_at: '2026-12-25T10:10:00Z'
@@ -1995,11 +2138,13 @@ components:
             allowlist: []
           - check_id: held-out-tests
             name: The held-out tests pass
+            description: Transfers between accounts keep every balance right, by the held-out tests
+            failure_message: The ledger's balances are wrong after some transfers
             kind: COMMAND
             points: 60
             time_limit_seconds: 900
             image: ghcr.io/strgm-ai/jdk21@sha256:5f0c2c4d8a1e9b7f3d6a0e2c4b8d1f7a9e3c5b0d2f4a6c8e1b3d5f7a9c0e2b4d
-            argv: [gradle, test, --offline, -PheldOutTests=/read-only]
+            argv: [sh, /read-only/run-held-out.sh]
             check_files: true
             disclosure: SUMMARY
             allowlist: []
@@ -2014,7 +2159,7 @@ components:
             size_bytes: 12288
           golden_results: null
         scoring_method:
-          name: points-fraction
+          name: strgm-ai/points-fraction
           version: 1.0.0
           content_digest: sha256:2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d0f2a4c6e8b1d3f
         archives_due_at: null
@@ -2027,6 +2172,8 @@ components:
             points_possible: 10
             not_attempted_reason: null
             not_runnable_cause: null
+            failure_category: null
+            failure_message: null
             applied_limits:
               cpus: 2.0
               memory_bytes: 2147483648
@@ -2052,6 +2199,8 @@ components:
             points_possible: 30
             not_attempted_reason: null
             not_runnable_cause: null
+            failure_category: null
+            failure_message: null
             applied_limits:
               cpus: 2.0
               memory_bytes: 2147483648
@@ -2076,6 +2225,8 @@ components:
             points_possible: 60
             not_attempted_reason: null
             not_runnable_cause: null
+            failure_category: COMMAND_FAILED
+            failure_message: The ledger's balances are wrong after some transfers
             applied_limits:
               cpus: 2.0
               memory_bytes: 4294967296
@@ -2116,7 +2267,7 @@ components:
           check_files: null
           golden_results: null
         scoring_method:
-          name: points-fraction
+          name: strgm-ai/points-fraction
           version: 1.0.0
           content_digest: sha256:2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d0f2a4c6e8b1d3f
         archives_due_at: null
@@ -2129,6 +2280,8 @@ components:
             points_possible: 30
             not_attempted_reason: CANCELED
             not_runnable_cause: null
+            failure_category: null
+            failure_message: null
             applied_limits:
               cpus: 2.0
               memory_bytes: 2147483648
@@ -2169,7 +2322,7 @@ components:
           check_files: null
           golden_results: null
         scoring_method:
-          name: points-fraction
+          name: strgm-ai/points-fraction
           version: 1.0.0
           content_digest: sha256:2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d0f2a4c6e8b1d3f
         archives_due_at: '2026-12-25T10:10:00Z'
@@ -2191,6 +2344,16 @@ components:
             total_percent: 40.0
             created_at: '2026-12-25T10:00:00Z'
             ended_at: '2026-12-25T10:01:25Z'
+    ScoringMethodListWithOne:
+      summary: Version 1.0's one scoring method
+      value:
+        scoring_methods:
+          - name: strgm-ai/points-fraction
+            version: 1.0.0
+            content_digest: sha256:2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d0f2a4c6e8b1d3f
+            description: >-
+              The points that the checks got, divided by the points that all of them could get, times 100. A
+              NOT_ATTEMPTED check counts 0 of its points, so a check that didn't run still counts in the total
     DigestMismatchProblem:
       summary: An archive that doesn't match its declared digest
       value:
@@ -2242,7 +2405,7 @@ components:
         type: tag:strgm-ai.com,2026:code-checks:problem:scoring-method-unknown
         title: No installed scoring method has this name and version
         status: 422
-        detail: points-fraction 2.0.0 isn't installed
+        detail: strgm-ai/points-fraction 2.0.0 isn't installed
         code: SCORING_METHOD_UNKNOWN
         field: scoring_method
     HostNotAllowedProblem:
@@ -2346,6 +2509,15 @@ components:
         detail: The list needs the correlation_id parameter
         code: INVALID_REQUEST
         field: correlation_id
+    MissingChecksVersionProblem:
+      summary: A request without its Checks-Version header
+      value:
+        type: tag:strgm-ai.com,2026:code-checks:problem:invalid-request
+        title: The request isn't valid
+        status: 400
+        detail: The request has no Checks-Version header
+        code: INVALID_REQUEST
+        field: Checks-Version
     UnsupportedVersionProblem:
       summary: A request that names a version that the checks component doesn't support
       value:

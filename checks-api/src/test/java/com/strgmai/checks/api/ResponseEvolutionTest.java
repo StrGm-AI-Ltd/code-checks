@@ -4,6 +4,7 @@ import static com.strgmai.checks.api.model.CancelReason.CLIENT;
 import static com.strgmai.checks.api.model.CheckDisclosure.SUMMARY;
 import static com.strgmai.checks.api.model.ProblemCode.INVALID_REQUEST;
 import static com.strgmai.checks.api.model.CheckVerdict.NOT_ATTEMPTED;
+import static com.strgmai.checks.api.model.FailureCategory.COMMAND_FAILED;
 import static com.strgmai.checks.api.model.ProblemCode.UNKNOWN_DEFAULT_OPEN_API;
 import static com.strgmai.checks.api.model.ScoreState.CANCELED;
 import static com.strgmai.checks.api.model.ScoreState.COMPUTED;
@@ -15,10 +16,13 @@ import com.strgmai.checks.api.model.CheckOutcome;
 import com.strgmai.checks.api.model.CheckRequest;
 import com.strgmai.checks.api.model.DeclaredArchive;
 import com.strgmai.checks.api.model.DeclaredArchiveRequest;
+import com.strgmai.checks.api.model.FailureCategory;
 import com.strgmai.checks.api.model.NotAttemptedReason;
 import com.strgmai.checks.api.model.Problem;
 import com.strgmai.checks.api.model.Score;
 import com.strgmai.checks.api.model.ScoreValidationRequest;
+import com.strgmai.checks.api.model.ScoringMethod;
+import com.strgmai.checks.api.model.ScoringMethodList;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -80,6 +84,17 @@ class ResponseEvolutionTest {
 
     private static final long CHECK_FILES_SIZE_BYTES = 12288;
 
+    private static final String HELD_OUT_FAILURE_MESSAGE =
+            "The ledger's balances are wrong after some transfers";
+
+    private static final String POINTS_FRACTION_NAME = "strgm-ai/points-fraction";
+
+    private static final String FAILURE_CATEGORY_PROPERTY = "failure_category";
+
+    private static final String CATEGORY_FROM_A_LATER_VERSION = "CATEGORY_FROM_A_LATER_VERSION";
+
+    private static final String POINTS_FRACTION_VERSION = "1.0.0";
+
     @Test
     void springsConverterReadsTheExampleScoreWithWhatALaterVersionAdds() throws IOException {
         final var scoreJson = documentExample("ComputedScore");
@@ -97,11 +112,7 @@ class ResponseEvolutionTest {
         assertThat(score.getState()).isEqualTo(COMPUTED);
         assertThat(score.getFailureReason()).isNull();
         assertThat(score.getTotalPercent()).isEqualTo(40.0);
-        final var heldOutOutcome = score.getCheckOutcomes()
-                .stream()
-                .filter(outcome -> outcome.getCheckId().equals(HELD_OUT_CHECK_ID))
-                .findFirst()
-                .orElseThrow();
+        final var heldOutOutcome = outcomeFor(score, HELD_OUT_CHECK_ID);
         assertThat(heldOutOutcome.getVerdict()).isEqualTo(NOT_ATTEMPTED);
         assertThat(heldOutOutcome.getNotAttemptedReason())
                 .isEqualTo(NotAttemptedReason.UNKNOWN_DEFAULT_OPEN_API);
@@ -110,6 +121,46 @@ class ResponseEvolutionTest {
                 .extracting(DeclaredArchive::getSizeBytes)
                 .isEqualTo(CHECK_FILES_SIZE_BYTES);
         assertThat(score.getArchives().getGoldenResults()).isNull();
+    }
+
+    @Test
+    void springsConverterReadsTheFailedChecksCategoryAndACategoryThatALaterVersionAdds()
+            throws IOException {
+        final var scoreJson = documentExample("ComputedScore");
+        final var unitTestsOutcomeJson = outcomeJsonFor(scoreJson, UNIT_TESTS_CHECK_ID);
+        unitTestsOutcomeJson.put("verdict", "FAILED");
+        unitTestsOutcomeJson.put(FAILURE_CATEGORY_PROPERTY, CATEGORY_FROM_A_LATER_VERSION);
+        final var converter = new JacksonJsonHttpMessageConverter();
+        final var inputMessage = jsonMessage(scoreJson.toString());
+
+        final var score = (Score) converter.read(Score.class, inputMessage);
+
+        assertThat(outcomeFor(score, HELD_OUT_CHECK_ID))
+                .extracting(CheckOutcome::getFailureCategory, CheckOutcome::getFailureMessage)
+                .containsExactly(COMMAND_FAILED, HELD_OUT_FAILURE_MESSAGE);
+        assertThat(outcomeFor(score, UNIT_TESTS_CHECK_ID).getFailureCategory())
+                .isEqualTo(FailureCategory.UNKNOWN_DEFAULT_OPEN_API);
+        assertThat(outcomeFor(score, BUILD_CHECK_ID).getFailureCategory()).isNull();
+    }
+
+    @Test
+    void springsConverterReadsTheScoringMethodsWithWhatALaterVersionAdds() throws IOException {
+        final var scoringMethodsJson = documentExample("ScoringMethodListWithOne");
+        scoringMethodsJson.put(ADDED_PROPERTY, "any value");
+        final var scoringMethodJson = (ObjectNode) scoringMethodsJson.get("scoring_methods").get(0);
+        scoringMethodJson.put(ADDED_PROPERTY, "any value");
+        final var converter = new JacksonJsonHttpMessageConverter();
+        final var inputMessage = jsonMessage(scoringMethodsJson.toString());
+
+        final var scoringMethods = (ScoringMethodList) converter.read(
+                ScoringMethodList.class,
+                inputMessage
+        );
+
+        assertThat(scoringMethods.getScoringMethods())
+                .singleElement()
+                .extracting(ScoringMethod::getName, ScoringMethod::getVersion)
+                .containsExactly(POINTS_FRACTION_NAME, POINTS_FRACTION_VERSION);
     }
 
     @Test
@@ -174,6 +225,14 @@ class ResponseEvolutionTest {
         final var problem = (Problem) converter.read(Problem.class, inputMessage);
 
         assertThat(problem.getCode()).isEqualTo(UNKNOWN_DEFAULT_OPEN_API);
+    }
+
+    private static CheckOutcome outcomeFor(final Score score, final String checkId) {
+        return score.getCheckOutcomes()
+                .stream()
+                .filter(outcome -> outcome.getCheckId().equals(checkId))
+                .findFirst()
+                .orElseThrow();
     }
 
     private static ObjectNode outcomeJsonFor(final ObjectNode scoreJson, final String checkId) {
