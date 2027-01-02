@@ -57,14 +57,15 @@ info:
     addresses.
 
 
-    **Running checks.** A score runs at most a configured number of checks at once. A client runs at most a configured
-    number of scores at once. A score that has its archives but no room waits PENDING, in the order that scores became
-    ready. Its wait counts from its `archives_received_at`. After a configured time without room from then, it fails
-    with NO_CAPACITY. While the sandbox API answers 503, or doesn't answer, a check waits for its sandbox, in the
-    order that checks asked. Its wait counts from its first refused or unanswered create. After a configured time from
-    then, the check is NOT_ATTEMPTED. The last answer gives the reason: NO_CAPACITY after a 503 with NO_CAPACITY, and
-    SANDBOX_FAILURE after RUNTIME_UNAVAILABLE or no answer. A check's wait ends when it gets its sandbox. A command's
-    time limit starts when its command starts.
+    **Running checks.** A score runs at most a configured number of checks at once, 4 by default. A client runs at most
+    a configured number of scores at once, 4 by default. The checks component refuses to start when either number isn't
+    positive. A score that has its archives but no room waits PENDING, in the order that scores became ready. Its wait
+    counts from its `archives_received_at`. After a configured time without room from then, it fails with NO_CAPACITY.
+    While the sandbox API answers 503, or doesn't answer, a check waits for its sandbox, in the order that checks asked.
+    Its wait counts from its first refused or unanswered create. After a configured time from then, the check is
+    NOT_ATTEMPTED. The last answer gives the reason: NO_CAPACITY after a 503 with NO_CAPACITY, and SANDBOX_FAILURE after
+    RUNTIME_UNAVAILABLE or no answer. A check's wait ends when it gets its sandbox. A command's time limit starts when
+    its command starts.
 
 
     **Sandboxes.** Each attempt to create a check's sandbox has an idempotency key, which the checks component records
@@ -112,12 +113,37 @@ info:
 
     **The store for archives.** The store's size is configured, 100 GiB by default, on a volume that only the checks
     component writes to. The checks component refuses to start when the clients' byte quotas add up to more than the
-    store's size. So one client's reserved bytes never take another client's room. Creating a score checks the
-    client's quotas and the store, and reserves the archives' declared bytes, in one step. So two scores created at
-    the same moment can't both take the last bytes. An archive has at most one upload open: a new upload ends the open
-    one first. So it never writes more than its reserved bytes. A score's bytes are freed when its archives are
+    store's size. So one client's reserved bytes never take another client's room. The checks component also refuses to
+    start when a client's byte quota or its quota of unfinished scores is missing or isn't positive. Creating a score
+    checks the client's quotas and the store, and reserves the archives' declared bytes, in one step. So two scores
+    created at the same moment can't both take the last bytes. An archive has at most one upload open: a new upload ends
+    the open one first. So it never writes more than its reserved bytes. A score's bytes are freed when its archives are
     deleted, and only after its open uploads end, not when its state changes. At startup, the checks component deletes
     the archives of every ended score that still has them.
+
+
+    **Request rates.** Each client may send a configured number of requests a second, 10 by default. Its limit is a
+    bucket that holds one second's requests and refills at that rate. A refused request doesn't count. Requests without
+    a working key share a configured rate, 1 a second by default. That shared rate covers only the operations that need
+    a key, so the document, the problems page and the health check stay outside it.
+
+
+    Both rates refuse a request before its body is read, with 429 and RATE_LIMITED. The checks component refuses to
+    start when a rate isn't positive.
+
+
+    **Body limits.** A JSON body holds at most a configured size, 16 MiB by default. An upload holds at most a
+    configured size, 2 GiB by default. A JSON body over its limit gets 413 with PAYLOAD_TOO_LARGE. An upload gets it
+    only as uploadArchive says. A client that is still sending may see the connection reset instead, as for the refusals
+    that the headers decide.
+
+
+    Each client has at most a configured number of JSON bodies arriving at once, 4 by default. Another JSON body from
+    that client gets 429 with RATE_LIMITED, before its body is read. So the request rate bounds how many bodies a client
+    starts each second, and this cap bounds how many are open.
+
+
+    A limit bounds one body. The checks component refuses to start when a body limit or this cap isn't positive.
 
 
     **The idle time.** The idle time is how long the checks component waits for the next byte of a request's body.
@@ -208,19 +234,40 @@ paths:
         check files and the golden results are others when the task has them. Each archive's upload must start by the
         score's archives_due_at: the configured time from the score's creation, 10 minutes by default. Each upload
         must then arrive within the configured time for one request body, also 10 minutes by default.
-        An archive arrives only
-        through an upload to this score. Each archive's digest comes with its declared size. The checks component
-        reserves those bytes when it creates the score, from the client's quota and from its store. It frees them when
-        the score's archives are deleted. It checks the request first. A size that no wait can make fit gets
-        ARCHIVE_TOO_LARGE. That's an archive's size over the upload's limit, or the score's archives together over the
-        client's whole byte quota or over the store's size. Only then does it reserve, so QUOTA_EXCEEDED and
-        STORE_FULL, which a later retry may pass, come last. A request repeated with the same idempotency key gets the
-        first response again. The 408 means REQUEST_TIMEOUT. The 409 means IDEMPOTENCY_KEY_IN_USE. The 422
-        means IDEMPOTENCY_KEY_REUSED, SCORING_METHOD_UNKNOWN, HOST_NOT_ALLOWED, IMAGE_NOT_ALLOWED,
-        LIMIT_TOO_HIGH or ARCHIVE_TOO_LARGE. The 429 means RATE_LIMITED or QUOTA_EXCEEDED. The 503 means
-        STORE_FULL. A client may validate the request first, without creating anything, with
-        validateScoreRequest. When a request breaks several rules, the answer names one: the scoring method
-        first, then each check in the request's order, then the archives.
+
+
+        An archive arrives only through an upload to this score. Each archive's digest comes with its declared size.
+        The checks component reserves those bytes when it creates the score, from the client's quota and from its
+        store. It frees them when the score's archives are deleted.
+
+
+        It judges the request first. A size that no wait can make fit gets ARCHIVE_TOO_LARGE. That's an archive's size
+        over the upload's limit, or the score's archives together over the client's whole byte quota or over the
+        store's size. Only then does it reserve, so QUOTA_EXCEEDED and STORE_FULL, which a later retry may pass, come
+        last. A request repeated with the same idempotency key gets the first response again.
+
+
+        The 408 means REQUEST_TIMEOUT. The 409 means IDEMPOTENCY_KEY_IN_USE. The 422 means IDEMPOTENCY_KEY_REUSED,
+        SCORING_METHOD_UNKNOWN, HOST_NOT_ALLOWED, IMAGE_NOT_ALLOWED, LIMIT_TOO_HIGH or ARCHIVE_TOO_LARGE. The 429
+        means RATE_LIMITED or QUOTA_EXCEEDED. The 503 means STORE_FULL.
+
+
+        A client may validate the request first, without creating anything, with validateScoreRequest. When a request
+        breaks several rules, the answer names one.
+
+
+        The refusals that the request's line and headers decide come first, UNSUPPORTED_VERSION among them. The order
+        within that group isn't stated. Then comes a 413 for a body that passes its limit while it's read. Then comes
+        a 400 for a body that breaks the document's rules.
+
+
+        The idempotency answers come next. A retry with the same key and body gets its first response again, before
+        any other 422, QUOTA_EXCEEDED or STORE_FULL. Otherwise IDEMPOTENCY_KEY_IN_USE or IDEMPOTENCY_KEY_REUSED
+        refuses it.
+
+
+        Then come the other 422s: the scoring method, then each check in the request's order, then the archives.
+        Within one check, the fields come in the schema's order.
       parameters:
         - $ref: '#/components/parameters/ChecksVersion'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -247,7 +294,7 @@ paths:
                 pending:
                   $ref: '#/components/examples/PendingScore'
         '400':
-          $ref: '#/components/responses/BadRequest'
+          $ref: '#/components/responses/JsonBadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '406':
@@ -257,11 +304,11 @@ paths:
         '408':
           $ref: '#/components/responses/RequestTimeout'
         '413':
-          $ref: '#/components/responses/PayloadTooLarge'
+          $ref: '#/components/responses/JsonPayloadTooLarge'
         '415':
-          $ref: '#/components/responses/UnsupportedMediaType'
+          $ref: '#/components/responses/JsonUnsupportedMediaType'
         '422':
-          $ref: '#/components/responses/Unprocessable'
+          $ref: '#/components/responses/CreateUnprocessable'
         '429':
           $ref: '#/components/responses/CreateTooManyRequests'
         '431':
@@ -291,7 +338,7 @@ paths:
                 one:
                   $ref: '#/components/examples/ScoreListWithOne'
         '400':
-          $ref: '#/components/responses/BadRequest'
+          $ref: '#/components/responses/ListBadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '406':
@@ -308,21 +355,49 @@ paths:
       operationId: validateScoreRequest
       summary: Validate a score's request without creating the score
       description: >-
-        Validates a score's request as createScore would, but creates and reserves nothing. So before an
-        agent's run, a client learns whether the checks component would refuse the request at that moment. A
-        client such as ACE then stops that run before it starts. The body leaves out the final workspace,
-        which exists only after the run. It takes createScore's body limit, and the same configured ceilings
-        hold for every client. A request that passes every rule gets 204. A 204 covers only the checks
-        component's own rules at that moment, judged from the request and its configuration. The checks
-        component looks up no host and pulls no image. So createScore may still refuse the request if the
-        operator changes a setting first. A check may also end NOT_ATTEMPTED later: the sandbox API may refuse
-        a limit, or an image or its program may be missing. A refusal comes with the same problem details that
-        createScore would send, with the same `field`, and it reveals no more. When a request breaks several
-        rules, the answer names one: the scoring method first, then each check in the request's order, then
-        the archives. The 400 means INVALID_REQUEST or UNSUPPORTED_VERSION. The 408 means REQUEST_TIMEOUT. The 422
-        means SCORING_METHOD_UNKNOWN, HOST_NOT_ALLOWED, IMAGE_NOT_ALLOWED, LIMIT_TOO_HIGH or ARCHIVE_TOO_LARGE.
-        QUOTA_EXCEEDED and STORE_FULL depend on the moment, so only createScore sends them. The 429 means
-        RATE_LIMITED. A client accepts application/problem+json, since a refusal comes in that type.
+        Validates a score's request as createScore would, but creates and reserves nothing. So before an agent's run,
+        a client learns whether the checks component would refuse the request at that moment. A client such as ACE
+        then fails that run before its agent starts.
+
+
+        The body leaves out the final workspace, which exists only once the agent's work ends. A validation has
+        createScore's limit for a JSON body. The same ceilings, the upload's limit and the store's size hold for every
+        client. But ARCHIVE_TOO_LARGE also depends on the client's own byte quota.
+
+
+        A request that passes every rule gets 204. A 204 covers only the checks component's own rules at that moment,
+        judged from the request and its configuration. So createScore may still refuse the request if the operator
+        changes a setting first.
+
+
+        A 204 doesn't cover the final workspace's size, which only createScore judges. So after the agent's long work,
+        createScore may still refuse the final workspace with ARCHIVE_TOO_LARGE.
+
+
+        The checks component looks up no host and pulls no image. So a check may end NOT_ATTEMPTED later. The sandbox
+        API may refuse a limit, or an image or its program may be missing.
+
+
+        A refusal comes with the same problem details that createScore would send, with the same `field`, and it
+        reveals no more. When a request breaks several rules, the answer names one.
+
+
+        The refusals that the request's line and headers decide come first, UNSUPPORTED_VERSION among them. The order
+        within that group isn't stated. Then comes a 413 for a body that passes its limit while it's read. Then comes
+        a 400 for a body that breaks the document's rules.
+
+
+        Then come the 422s: the scoring method, then each check in the request's order, then the archives. Within one
+        check, the fields come in the schema's order.
+
+
+        The 400 means INVALID_REQUEST or UNSUPPORTED_VERSION. The 408 means REQUEST_TIMEOUT. The 422 means
+        SCORING_METHOD_UNKNOWN, HOST_NOT_ALLOWED, IMAGE_NOT_ALLOWED, LIMIT_TOO_HIGH or ARCHIVE_TOO_LARGE.
+        QUOTA_EXCEEDED and STORE_FULL depend on the moment, so only createScore sends them.
+
+
+        The 429 means RATE_LIMITED. A validation counts against the client's rate limit, as any request does. A client
+        accepts application/problem+json, since a refusal comes in that type.
       parameters:
         - $ref: '#/components/parameters/ChecksVersion'
       requestBody:
@@ -336,9 +411,11 @@ paths:
                 $ref: '#/components/examples/JavaTaskValidationRequest'
       responses:
         '204':
-          description: The request passes the checks component's own rules now, apart from its quotas and free space
+          description: >-
+            The request passes the checks component's own rules now, apart from QUOTA_EXCEEDED, STORE_FULL and the
+            final workspace's size
         '400':
-          $ref: '#/components/responses/BadRequest'
+          $ref: '#/components/responses/JsonBadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '406':
@@ -346,9 +423,9 @@ paths:
         '408':
           $ref: '#/components/responses/RequestTimeout'
         '413':
-          $ref: '#/components/responses/PayloadTooLarge'
+          $ref: '#/components/responses/JsonPayloadTooLarge'
         '415':
-          $ref: '#/components/responses/UnsupportedMediaType'
+          $ref: '#/components/responses/JsonUnsupportedMediaType'
         '422':
           $ref: '#/components/responses/ValidationUnprocessable'
         '429':
@@ -467,9 +544,9 @@ paths:
         '408':
           $ref: '#/components/responses/RequestTimeout'
         '413':
-          $ref: '#/components/responses/PayloadTooLarge'
+          $ref: '#/components/responses/UploadPayloadTooLarge'
         '415':
-          $ref: '#/components/responses/UnsupportedMediaType'
+          $ref: '#/components/responses/UploadUnsupportedMediaType'
         '422':
           $ref: '#/components/responses/UploadUnprocessable'
         '429':
@@ -545,9 +622,10 @@ components:
       description: >-
         A key that the client chooses for this request. It's scoped to the calling key, the method and the path, and
         the checks component keeps it for 48 hours. A retry with the same key and body gets the first response again,
-        but only if that response created a score. A request that created nothing isn't kept, so its retry runs again.
-        A retry with the other key of a rotation makes a second score, so a client finishes its retries before it
-        retires a key
+        but only if that response created a score. The record of that response is written in the same step as the
+        score, and it lasts its 48 hours across a restart. A request that created nothing isn't kept, so its retry
+        runs again. A retry with the other key of a rotation makes a second score, so a client finishes its retries
+        before it retires a key
       schema:
         $ref: '#/components/schemas/IdempotencyKey'
     MaxWaitSeconds:
@@ -1389,7 +1467,7 @@ components:
           nullable: true
           example: 8589934592
   responses:
-    BadRequest:
+    JsonBadRequest:
       description: >-
         The request isn't valid. INVALID_REQUEST: a field breaks the document's rules, or is unknown, or an
         enum's value is unknown. The same code covers a body that can't be read, a parameter of the wrong
@@ -1402,6 +1480,20 @@ components:
           examples:
             unknownField:
               $ref: '#/components/examples/UnknownFieldProblem'
+            unsupportedVersion:
+              $ref: '#/components/examples/UnsupportedVersionProblem'
+    ListBadRequest:
+      description: >-
+        The request isn't valid. INVALID_REQUEST: a parameter breaks the document's rules, or a parameter or header
+        is missing. UNSUPPORTED_VERSION: the checks component doesn't support the version that the Checks-Version
+        header names.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            missingCorrelationId:
+              $ref: '#/components/examples/MissingCorrelationIdProblem'
             unsupportedVersion:
               $ref: '#/components/examples/UnsupportedVersionProblem'
     Unauthorized:
@@ -1433,7 +1525,7 @@ components:
             detail: null
             code: SCORE_NOT_FOUND
             field: score_id
-    Unprocessable:
+    CreateUnprocessable:
       description: >-
         The request is valid, but the checks component can't do what it asks. IDEMPOTENCY_KEY_REUSED: the
         idempotency key came before with another body. SCORING_METHOD_UNKNOWN: no installed scoring method has
@@ -1472,7 +1564,7 @@ components:
             detail: null
             code: NOT_ACCEPTABLE
             field: Accept
-    UnsupportedMediaType:
+    UploadUnsupportedMediaType:
       description: The body's media type isn't the one that the operation takes
       content:
         application/problem+json:
@@ -1483,6 +1575,19 @@ components:
             title: The body's media type isn't supported here
             status: 415
             detail: The final workspace's upload takes application/gzip
+            code: UNSUPPORTED_MEDIA_TYPE
+            field: Content-Type
+    JsonUnsupportedMediaType:
+      description: The body's media type isn't application/json, which the operation takes
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: tag:strgm-ai.com,2026:code-checks:problem:unsupported-media-type
+            title: The body's media type isn't supported here
+            status: 415
+            detail: This operation takes application/json
             code: UNSUPPORTED_MEDIA_TYPE
             field: Content-Type
     RequestTimeout:
@@ -1502,11 +1607,10 @@ components:
             detail: No byte of the body arrived for 60 seconds
             code: REQUEST_TIMEOUT
             field: null
-    PayloadTooLarge:
+    UploadPayloadTooLarge:
       description: >-
-        The body is larger than the checks component's configured limit for the operation, which
-        max_body_bytes gives. A JSON body's limit is 16 MiB by default. So a setting that an operator leaves
-        out still has a limit
+        The archive is larger than the checks component's configured limit for an upload, which max_body_bytes
+        gives. That limit is 2 GiB by default. So a setting that an operator leaves out still has a limit
       content:
         application/problem+json:
           schema:
@@ -1519,12 +1623,29 @@ components:
             code: PAYLOAD_TOO_LARGE
             field: null
             max_body_bytes: 2147483648
+    JsonPayloadTooLarge:
+      description: >-
+        The JSON body is larger than the checks component's configured limit for a JSON body, which max_body_bytes
+        gives. That limit is 16 MiB by default. So a setting that an operator leaves out still has a limit
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: tag:strgm-ai.com,2026:code-checks:problem:payload-too-large
+            title: The body is too large
+            status: 413
+            detail: The checks component takes JSON bodies of at most 16 MiB
+            code: PAYLOAD_TOO_LARGE
+            field: null
+            max_body_bytes: 16777216
     TooManyRequests:
       description: >-
-        RATE_LIMITED: the caller sends requests too fast, or has too many waits or uploads open. A request
-        with a working key counts only against that key. Requests without a working key share one limit of
-        their own, so a key guesser can't use up a client's limit. It can still hold connections: the checks API
-        has no cap on them, and only its loopback address limits who connects.
+        RATE_LIMITED: the caller sends more requests a second than its limit, 10 by default, or has too many waits,
+        uploads or JSON bodies open. A request with a working key counts against its client, whichever of the client's
+        keys it uses. Requests without a working key share one limit of their own, so a key guesser can't use up a
+        client's limit. It can still hold connections: the checks API has no cap on them, and only its loopback
+        address limits who connects.
       headers:
         Retry-After:
           $ref: '#/components/headers/RetryAfter'
@@ -1537,13 +1658,13 @@ components:
               $ref: '#/components/examples/RateLimitedProblem'
     CreateTooManyRequests:
       description: >-
-        RATE_LIMITED: the caller sends requests too fast, or has too many waits or uploads open. A request
-        with a working key counts only against that key. Requests without a working key share one limit of
-        their own, so a key guesser can't use up a client's limit. It can still hold connections: the checks API
-        has no cap on them, and only its loopback address limits who connects.
-        QUOTA_EXCEEDED: a new score would pass one of the
-        client's two configured quotas, on unfinished scores or on bytes of declared archives. A later retry
-        may pass. Archives that the whole byte quota can't hold get ARCHIVE_TOO_LARGE instead
+        RATE_LIMITED: the caller sends more requests a second than its limit, 10 by default, or has too many waits,
+        uploads or JSON bodies open. A request with a working key counts against its client, whichever of the client's
+        keys it uses. Requests without a working key share one limit of their own, so a key guesser can't use up a
+        client's limit. It can still hold connections: the checks API has no cap on them, and only its loopback
+        address limits who connects. QUOTA_EXCEEDED: a new score would pass one of the client's two configured quotas,
+        on unfinished scores or on bytes of declared archives. A later retry may pass. Archives that the whole byte
+        quota can't hold get ARCHIVE_TOO_LARGE instead
       headers:
         Retry-After:
           $ref: '#/components/headers/RetryAfter'
@@ -1591,21 +1712,20 @@ components:
               $ref: '#/components/examples/IdempotencyKeyInUseProblem'
     UploadBadRequest:
       description: >-
-        The request or its archive isn't valid. INVALID_REQUEST: a field breaks the document's rules, or is
-        unknown, or an enum's value is unknown. The same code covers a body that can't be read, a parameter of
-        the wrong type, and a missing parameter or header. UNSUPPORTED_VERSION: the checks component doesn't
-        support the version that the Checks-Version header names. SCORE_NEEDS_NEWER_VERSION: a newer minor
-        version created the score, and the request names an older one. DIGEST_MISMATCH: the archive doesn't
-        match its declared digest or size. ARCHIVE_REFUSED: the archive holds an entry that the sandbox API's
-        rules for an archive refuse, or it goes over the configured bounds once unpacked. A problem's detail
-        never quotes a path or a name from an archive, because the archive's author chose them.
+        The request or its archive isn't valid. INVALID_REQUEST: a parameter breaks the document's rules, or a
+        parameter or header is missing. UNSUPPORTED_VERSION: the checks component doesn't support the version that the
+        Checks-Version header names. SCORE_NEEDS_NEWER_VERSION: a newer minor version created the score, and the
+        request names an older one. DIGEST_MISMATCH: the archive doesn't match its declared digest or size.
+        ARCHIVE_REFUSED: the archive holds an entry that the sandbox API's rules for an archive refuse, or it goes
+        over the configured bounds once unpacked. A problem's detail never quotes a path or a name from an archive,
+        because the archive's author chose them.
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
           examples:
-            unknownField:
-              $ref: '#/components/examples/UnknownFieldProblem'
+            invalidScoreId:
+              $ref: '#/components/examples/InvalidScoreIdProblem'
             unsupportedVersion:
               $ref: '#/components/examples/UnsupportedVersionProblem'
             digestMismatch:
@@ -1616,26 +1736,24 @@ components:
               $ref: '#/components/examples/ScoreNeedsNewerVersionProblem'
     ScoreBadRequest:
       description: >-
-        The request isn't valid, or the score is newer than the request's version. INVALID_REQUEST: a field
-        breaks the document's rules, or is unknown, or an enum's value is unknown. The same code covers a body
-        that can't be read, a parameter of the wrong type, and a missing parameter or header.
-        UNSUPPORTED_VERSION: the checks component doesn't support the version that the Checks-Version header
-        names. SCORE_NEEDS_NEWER_VERSION: a newer minor version created the score, and the request names an
-        older one.
+        The request isn't valid, or the score is newer than the request's version. INVALID_REQUEST: a parameter breaks
+        the document's rules, or a parameter or header is missing. UNSUPPORTED_VERSION: the checks component doesn't
+        support the version that the Checks-Version header names. SCORE_NEEDS_NEWER_VERSION: a newer minor version
+        created the score, and the request names an older one.
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
           examples:
-            unknownField:
-              $ref: '#/components/examples/UnknownFieldProblem'
+            invalidScoreId:
+              $ref: '#/components/examples/InvalidScoreIdProblem'
             unsupportedVersion:
               $ref: '#/components/examples/UnsupportedVersionProblem'
             scoreNeedsNewerVersion:
               $ref: '#/components/examples/ScoreNeedsNewerVersionProblem'
     ValidationUnprocessable:
       description: >-
-        The request is valid, but createScore would refuse it now. The codes are SCORING_METHOD_UNKNOWN,
+        createScore would refuse the request now. The codes are SCORING_METHOD_UNKNOWN,
         HOST_NOT_ALLOWED, IMAGE_NOT_ALLOWED, LIMIT_TOO_HIGH and ARCHIVE_TOO_LARGE. Each means what it means for
         createScore, with the same `field`
       content:
@@ -2210,6 +2328,24 @@ components:
         detail: The checks component doesn't know this field
         code: INVALID_REQUEST
         field: checks[0].retry_count
+    InvalidScoreIdProblem:
+      summary: A request whose score_id isn't a UUID
+      value:
+        type: tag:strgm-ai.com,2026:code-checks:problem:invalid-request
+        title: The request isn't valid
+        status: 400
+        detail: The score's id must be a UUID
+        code: INVALID_REQUEST
+        field: score_id
+    MissingCorrelationIdProblem:
+      summary: A list without its correlation_id
+      value:
+        type: tag:strgm-ai.com,2026:code-checks:problem:invalid-request
+        title: The request isn't valid
+        status: 400
+        detail: The list needs the correlation_id parameter
+        code: INVALID_REQUEST
+        field: correlation_id
     UnsupportedVersionProblem:
       summary: A request that names a version that the checks component doesn't support
       value:

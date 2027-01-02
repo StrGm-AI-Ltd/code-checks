@@ -121,7 +121,8 @@ other upload. A repeat of an archive that it already received succeeds instead.
 ### payload-too-large
 
 Code `PAYLOAD_TOO_LARGE`. The body is larger than the checks component's configured limit for the operation.
-The `max_body_bytes` field gives the limit, in bytes.
+The `max_body_bytes` field gives the limit, in bytes. By default, a JSON body's limit is 16 MiB, and an upload's
+limit is 2 GiB.
 
 ## 422: valid, but not possible
 
@@ -172,14 +173,15 @@ that limit.
 ### rate-limited
 
 Code `RATE_LIMITED`. The caller is over one of its limits:
-- it sends requests too fast;
+- it sends more requests a second than its limit, 10 by default;
 - it has more waits for a score open at once than its cap, 16 by default;
-- it has more uploads open than its cap, 4 by default.
+- it has more uploads open than its cap, 4 by default;
+- it has more JSON bodies arriving at once than its cap, 4 by default.
 
-A request with a working key counts only against that key. Requests without a working key share one limit of their
-own, so a key guesser can't use up a client's limit. It can still hold connections: the checks API has no cap on
-them, and only its loopback address limits who connects. Try again after the seconds that the `Retry-After` header
-gives.
+A request with a working key counts against its client, whichever of the client's keys it uses. Requests without a
+working key share one limit of their own, so a key guesser can't use up a client's limit. It can still hold connections:
+the checks API has no cap on them, and only its loopback address limits who connects. Try again after the seconds that
+the `Retry-After` header gives.
 
 ### quota-exceeded
 

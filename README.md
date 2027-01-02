@@ -21,9 +21,9 @@ key="cck_$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
 printf '%s' "$key" | shasum -a 256 | cut -d ' ' -f 1
 ```
 
-Give the key to the client, and put the hash, 64 lowercase hex digits, in the checks component's configuration. A
-client holds at most two keys, so that it can rotate them. The configuration's own key comes with the checks component
-itself.
+Give the key to the client, and put the hash, 64 lowercase hex digits, in the checks component's configuration. Give the
+client a byte quota and a quota of unfinished scores too, or the checks component refuses to start. A client holds at
+most two keys, so that it can rotate them. The configuration's own key comes with the checks component itself.
 
 Three parts come after the review's fix pull requests, as [the plan][plan] splits them:
 - the scoring methods' list;
