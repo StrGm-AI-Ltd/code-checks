@@ -289,7 +289,7 @@ paths:
                 pending:
                   $ref: '#/components/examples/PendingScore'
         '400':
-          $ref: '#/components/responses/BadRequest'
+          $ref: '#/components/responses/JsonBadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '406':
@@ -410,7 +410,7 @@ paths:
             The request passes the checks component's own rules now, apart from QUOTA_EXCEEDED, STORE_FULL and the
             final workspace's size
         '400':
-          $ref: '#/components/responses/BadRequest'
+          $ref: '#/components/responses/JsonBadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '406':
@@ -539,9 +539,9 @@ paths:
         '408':
           $ref: '#/components/responses/RequestTimeout'
         '413':
-          $ref: '#/components/responses/PayloadTooLarge'
+          $ref: '#/components/responses/UploadPayloadTooLarge'
         '415':
-          $ref: '#/components/responses/UnsupportedMediaType'
+          $ref: '#/components/responses/UploadUnsupportedMediaType'
         '422':
           $ref: '#/components/responses/UploadUnprocessable'
         '429':
@@ -1462,7 +1462,7 @@ components:
           nullable: true
           example: 8589934592
   responses:
-    BadRequest:
+    JsonBadRequest:
       description: >-
         The request isn't valid. INVALID_REQUEST: a field breaks the document's rules, or is unknown, or an
         enum's value is unknown. The same code covers a body that can't be read, a parameter of the wrong
@@ -1559,7 +1559,7 @@ components:
             detail: null
             code: NOT_ACCEPTABLE
             field: Accept
-    UnsupportedMediaType:
+    UploadUnsupportedMediaType:
       description: The body's media type isn't the one that the operation takes
       content:
         application/problem+json:
@@ -1602,7 +1602,7 @@ components:
             detail: No byte of the body arrived for 60 seconds
             code: REQUEST_TIMEOUT
             field: null
-    PayloadTooLarge:
+    UploadPayloadTooLarge:
       description: >-
         The archive is larger than the checks component's configured limit for an upload, which max_body_bytes
         gives. That limit is 2 GiB by default. So a setting that an operator leaves out still has a limit
