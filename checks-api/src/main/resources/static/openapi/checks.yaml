@@ -338,32 +338,44 @@ paths:
         then fails that run before its agent starts.
 
 
-        The body leaves out the final workspace, which exists only after the run. It takes createScore's body limit.
-        The same configured ceilings hold for every client, but ARCHIVE_TOO_LARGE also depends on the client's own
-        byte quota.
+        The body leaves out the final workspace, which exists only once the agent's work ends. A validation has
+        createScore's limit for a JSON body. The same ceilings, the upload's limit and the store's size hold for every
+        client. But ARCHIVE_TOO_LARGE also depends on the client's own byte quota.
 
 
         A request that passes every rule gets 204. A 204 covers only the checks component's own rules at that moment,
-        judged from the request and its configuration. It doesn't cover the final workspace's size, which only
-        createScore judges. So after a long run, createScore may still refuse the final workspace with
-        ARCHIVE_TOO_LARGE. The checks component looks up no host and pulls no image. So createScore may also refuse
-        the request if the operator changes a setting first. A check may end NOT_ATTEMPTED later too. The sandbox API
-        may refuse a limit, or an image or its program may be missing.
+        judged from the request and its configuration. So createScore may still refuse the request if the operator
+        changes a setting first.
+
+
+        A 204 doesn't cover the final workspace's size, which only createScore judges. So after the agent's long work,
+        createScore may still refuse the final workspace with ARCHIVE_TOO_LARGE.
+
+
+        The checks component looks up no host and pulls no image. So a check may end NOT_ATTEMPTED later. The sandbox
+        API may refuse a limit, or an image or its program may be missing.
 
 
         A refusal comes with the same problem details that createScore would send, with the same `field`, and it
-        reveals no more. When a request breaks several rules, the answer names one. The refusals that the request's
-        line and headers decide come first, UNSUPPORTED_VERSION among them. The order within that group isn't stated.
-        Then comes a 413 for a body that passes its limit while it's read. Then comes a 400 for a body that breaks the
-        document's rules. Then come the 422s: the scoring method, then each check in the request's order, then the
-        archives. Within one check, the fields come in the schema's order.
+        reveals no more. When a request breaks several rules, the answer names one.
+
+
+        The refusals that the request's line and headers decide come first, UNSUPPORTED_VERSION among them. The order
+        within that group isn't stated. Then comes a 413 for a body that passes its limit while it's read. Then comes
+        a 400 for a body that breaks the document's rules.
+
+
+        Then come the 422s: the scoring method, then each check in the request's order, then the archives. Within one
+        check, the fields come in the schema's order.
 
 
         The 400 means INVALID_REQUEST or UNSUPPORTED_VERSION. The 408 means REQUEST_TIMEOUT. The 422 means
         SCORING_METHOD_UNKNOWN, HOST_NOT_ALLOWED, IMAGE_NOT_ALLOWED, LIMIT_TOO_HIGH or ARCHIVE_TOO_LARGE.
-        QUOTA_EXCEEDED and STORE_FULL depend on the moment, so only createScore sends them. The 429 means
-        RATE_LIMITED. A validation counts against the client's rate limit, as any request does. A client accepts
-        application/problem+json, since a refusal comes in that type.
+        QUOTA_EXCEEDED and STORE_FULL depend on the moment, so only createScore sends them.
+
+
+        The 429 means RATE_LIMITED. A validation counts against the client's rate limit, as any request does. A client
+        accepts application/problem+json, since a refusal comes in that type.
       parameters:
         - $ref: '#/components/parameters/ChecksVersion'
       requestBody:
@@ -378,8 +390,8 @@ paths:
       responses:
         '204':
           description: >-
-            The request passes the checks component's own rules now, apart from its quotas, its free space and
-            the final workspace's size
+            The request passes the checks component's own rules now, apart from QUOTA_EXCEEDED, STORE_FULL and the
+            final workspace's size
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
