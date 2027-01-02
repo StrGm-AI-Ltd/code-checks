@@ -229,8 +229,8 @@ paths:
         passes its limit while it's read. Then comes a 400 for a body that breaks the document's rules. The
         idempotency answers come next. A retry with the same key and body gets its first response again, before any
         other 422, QUOTA_EXCEEDED or STORE_FULL. Otherwise IDEMPOTENCY_KEY_IN_USE or IDEMPOTENCY_KEY_REUSED refuses
-        it. Then come the 422s: the scoring method, then each check in the request's order, then the archives. Within
-        one check, the fields come in the schema's order.
+        it. Then come the other 422s: the scoring method, then each check in the request's order, then the archives.
+        Within one check, the fields come in the schema's order.
       parameters:
         - $ref: '#/components/parameters/ChecksVersion'
         - $ref: '#/components/parameters/IdempotencyKey'
